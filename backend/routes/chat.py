@@ -191,7 +191,6 @@ async def chat_stream_endpoint(
             if rc.rag_api_key and len(rc.rag_api_key) > 6:
                 msg = msg.replace(rc.rag_api_key, "***")
             print(f"[chat_stream] UPSTREAM_ERROR: {msg}", flush=True)
-                msg = msg.replace(rc.rag_api_key, "***")
             yield _sse_pack({"kind": "error", "code": "UPSTREAM_ERROR", "content": f"模型或工具调用出错：{msg}"})
 
     return StreamingResponse(
