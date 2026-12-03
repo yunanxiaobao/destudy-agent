@@ -3,7 +3,7 @@ services:
     name: destudy-agent
     runtime: docker
     plan: free
-    region: singapore
+    region: oregon
     healthCheckPath: /api/health
     autoDeployTrigger: commit
     envVars:
