@@ -1,37 +1,30 @@
-"""Lazy singletons for the local embedding / reranking models and the LLM client."""
+"""Lazy model / client helpers (preserves compatibility with evaluation & pipeline scripts)."""
 from __future__ import annotations
 
-from functools import lru_cache
+from openai import AsyncOpenAI, OpenAI
 
-from settings import EMBED_MODEL, OPENAI_API_KEY, OPENAI_BASE_URL, RERANK_MODEL, pick_device
+from rag.providers import LocalTorchProvider
+from rag.resilience import CLIENT_POOL
+from settings import RuntimeConfig
 
 
-@lru_cache(maxsize=1)
 def get_embedder():
-    from sentence_transformers import SentenceTransformer
-
-    dev = pick_device()
-    try:
-        return SentenceTransformer(EMBED_MODEL, device=dev, local_files_only=True)
-    except Exception:
-        return SentenceTransformer(EMBED_MODEL, device=dev)
+    return LocalTorchProvider(allow_download=True)._get_embedder()
 
 
-@lru_cache(maxsize=1)
 def get_reranker():
-    from sentence_transformers import CrossEncoder
-
-    dev = pick_device()
-    try:
-        return CrossEncoder(RERANK_MODEL, device=dev, max_length=1024, local_files_only=True)
-    except Exception:
-        return CrossEncoder(RERANK_MODEL, device=dev, max_length=1024)
+    return LocalTorchProvider(allow_download=True)._get_reranker()
 
 
-@lru_cache(maxsize=1)
-def get_llm():
-    from openai import OpenAI
+def get_llm(cfg: RuntimeConfig | None = None) -> OpenAI:
+    rc = cfg or RuntimeConfig.from_overrides()
+    if not rc.has_llm_key:
+        raise RuntimeError("未配置大模型 API Key（请在网页右上角「设置」或项目根目录 .env 中填入 API Key）")
+    return CLIENT_POOL.get_sync_openai(api_key=rc.llm_api_key, base_url=rc.llm_base_url)
 
-    if not OPENAI_API_KEY:
-        raise RuntimeError("OPENAI_API_KEY is not set (copy .env.example to .env)")
-    return OpenAI(api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL)
+
+def get_async_llm(cfg: RuntimeConfig | None = None) -> AsyncOpenAI:
+    rc = cfg or RuntimeConfig.from_overrides()
+    if not rc.has_llm_key:
+        raise RuntimeError("未配置大模型 API Key（请在网页右上角「设置」或项目根目录 .env 中填入 API Key）")
+    return CLIENT_POOL.get_async_openai(api_key=rc.llm_api_key, base_url=rc.llm_base_url)

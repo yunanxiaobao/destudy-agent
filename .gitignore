@@ -3,12 +3,15 @@ __pycache__/
 .env
 data/raw/
 data/qdrant/
-data/chunks.jsonl
 data/profile.json
 data/programs.db
-data/daad_programs.json
+data/sessions.db
+data/sessions.db-wal
+data/sessions.db-shm
 data/traces.jsonl
 evaluation/results/
+frontend/node_modules/
+frontend/dist/
 .pytest_cache/
 .DS_Store
 .agents/

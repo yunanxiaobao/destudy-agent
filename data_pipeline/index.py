@@ -1,52 +1,50 @@
-"""Embed chunks with bge-m3 and write them into a local Qdrant collection.
+"""Embed chunks into lock-free `data/vectors.npz` via Cloud API or local bge-m3.
 
-Usage: python -m data_pipeline.index
+Usage:
+    python -m data_pipeline.index                    # auto-detect API or local model
+    python -m data_pipeline.index --provider api     # use RAG_API_KEY / SiliconFlow API (0MB download)
+    python -m data_pipeline.index --provider local   # use local SentenceTransformer (FP16 on GPU/MPS)
 """
 from __future__ import annotations
 
+import argparse
 import json
-import uuid
 
-from qdrant_client import QdrantClient, models
-
-from rag.models import get_embedder
-from settings import CHUNKS_PATH, COLLECTION, QDRANT_PATH
+from rag.providers import CloudAPIProvider, LocalTorchProvider
+from rag.vector_store import NumpyVectorStore
+from settings import CHUNKS_PATH, RuntimeConfig, VECTORS_PATH
 
 
-def main(batch_size: int = 16) -> None:
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--provider", choices=["auto", "api", "local"], default="auto")
+    ap.add_argument("--batch-size", type=int, default=24)
+    args = ap.parse_args()
+
+    if not CHUNKS_PATH.exists():
+        from data_pipeline.seed_knowledge import build_seed_chunks
+
+        build_seed_chunks()
+
     chunks = [json.loads(l) for l in CHUNKS_PATH.read_text(encoding="utf-8").splitlines() if l.strip()]
-    embedder = get_embedder()
-    dim = (
-        embedder.get_embedding_dimension()
-        if hasattr(embedder, "get_embedding_dimension")
-        else embedder.get_sentence_embedding_dimension()
-    )
+    cfg = RuntimeConfig.from_overrides({"rag_provider": args.provider})
 
-    client = QdrantClient(path=str(QDRANT_PATH))
-    if client.collection_exists(COLLECTION):
-        client.delete_collection(COLLECTION)
-    client.create_collection(
-        COLLECTION,
-        vectors_config=models.VectorParams(size=dim, distance=models.Distance.COSINE),
-    )
+    if args.provider == "api" or (args.provider == "auto" and cfg.rag_api_key):
+        if not cfg.rag_api_key:
+            raise RuntimeError("RAG_API_KEY is not set in .env for --provider api")
+        prov = CloudAPIProvider(cfg.rag_api_key, cfg.rag_base_url, cfg.embed_model, cfg.rerank_model)
+        mode_label = f"api ({cfg.embed_model})"
+    else:
+        prov = LocalTorchProvider(cfg.embed_model, cfg.rerank_model, allow_download=True)
+        mode_label = f"local ({cfg.embed_model})"
 
-    for i in range(0, len(chunks), batch_size):
-        batch = chunks[i : i + batch_size]
-        vecs = embedder.encode([c["embed_text"] for c in batch], normalize_embeddings=True, batch_size=batch_size)
-        client.upsert(
-            COLLECTION,
-            points=[
-                models.PointStruct(
-                    id=str(uuid.uuid5(uuid.NAMESPACE_URL, c["chunk_id"])),
-                    vector=v.tolist(),
-                    payload={k: v2 for k, v2 in c.items() if k != "embed_text"},
-                )
-                for c, v in zip(batch, vecs)
-            ],
-        )
-        print(f"  indexed {min(i + batch_size, len(chunks))}/{len(chunks)}")
-    client.close()
-    print(f"done: {len(chunks)} chunks, dim={dim}, collection={COLLECTION}")
+    print(f"Encoding {len(chunks)} chunks with {mode_label}...")
+    texts = [c["embed_text"] for c in chunks]
+    vecs = prov.embed(texts, batch_size=args.batch_size)
+    cids = [c["chunk_id"] for c in chunks]
+
+    NumpyVectorStore.save(VECTORS_PATH, cids, vecs, model_name=cfg.embed_model)
+    print(f"Saved {len(chunks)} float16 vectors (dim={vecs.shape[1]}) -> {VECTORS_PATH}")
 
 
 if __name__ == "__main__":

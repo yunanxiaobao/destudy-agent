@@ -1,27 +1,36 @@
 PYTHON ?= .venv/bin/python
 
-.PHONY: help install build-data ui cli mcp-http test eval docker-up docker-mcp
+.PHONY: help install install-local build-frontend start dev-backend dev-frontend build-data cli mcp-http test eval docker-up docker-mcp
 
 help:
-	@echo "Targets: install | build-data | ui | cli | mcp-http | test | eval | docker-up | docker-mcp"
+	@echo "Targets: install | install-local | build-frontend | start | dev-backend | dev-frontend | build-data | cli | mcp-http | test | eval | docker-up"
 
 install:
-	python3.13 -m venv .venv
+	python3 -m venv .venv
 	.venv/bin/pip install -r requirements.txt
+
+install-local: install
+	.venv/bin/pip install "sentence-transformers>=3.0"
+
+build-frontend:
+	cd frontend && npm install && npm run build
+
+start: build-frontend
+	$(PYTHON) -m backend.app
+
+dev-backend:
+	$(PYTHON) -m uvicorn backend.app:app --reload --port 8000
+
+dev-frontend:
+	cd frontend && npm run dev
 
 build-data:
 	$(PYTHON) -m data_pipeline.ingest_daad
-	$(PYTHON) -m data_pipeline.crawl --clean
-	$(PYTHON) -m data_pipeline.extract_programs
 	$(PYTHON) -m data_pipeline.programs_db
-	$(PYTHON) -m data_pipeline.chunk
-	$(PYTHON) -m data_pipeline.index
-
-ui:
-	.venv/bin/streamlit run app/streamlit_app.py
+	$(PYTHON) -m data_pipeline.seed_knowledge
 
 cli:
-	$(PYTHON) -m agent.cli --engine langgraph
+	$(PYTHON) -m agent.cli
 
 mcp-http:
 	$(PYTHON) -m mcp_server.server --http

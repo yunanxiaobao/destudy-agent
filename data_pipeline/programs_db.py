@@ -94,17 +94,53 @@ CREATE INDEX IF NOT EXISTS idx_programs_source ON programs(source_type);
 """
 
 
-def _parse_tuition(raw: str | None) -> int | None:
-    if not raw:
+BAWUE_PUBLIC_CITIES = {
+    "stuttgart", "karlsruhe", "heidelberg", "mannheim", "freiburg",
+    "freiburg im breisgau", "tübingen", "tubingen", "ulm", "konstanz",
+    "hohenheim", "esslingen", "furtwangen", "offenburg", "aalen",
+    "reutlingen", "heilbronn", "nürtingen", "pforzheim", "ravensburg",
+    "weingarten", "albstadt", "sigmaringen", "biberach", "ludwigsburg",
+    "rottenburg", "mosbach", "schwäbisch gmünd", "kehl",
+}
+
+PRIVATE_UNI_HINTS = (
+    "private", "srh", "iu international", "constructor", "jacobs", "gisba",
+    "gisma", "bsbi", "ue ", "university of europe", "lancaster", "arden",
+    "macromedia", "fresenius", "ebs ", "whu", "frankfurt school", "esmt",
+    "hhl", "bucerius", "steinbeis", "ism ", "international school of management",
+    "munich business school", "new european college", "xu exponential", "code university",
+)
+
+
+def _parse_tuition(raw: str | None, university: str = "", city: str = "", state: str = "") -> int | None:
+    if raw:
+        cleaned = raw.strip()
+        low = cleaned.lower()
+        if "no tuition" in low or low in ("none", "0", "free"):
+            return 0
+        # Match '1,500 EUR', '1500 €', OR bare DAAD numeric strings like '6,000' / '2,500'
+        m = re.search(r"(\d[\d,\.]*)\s*(?:eur|€)?", cleaned, re.I)
+        if m and "varies" not in low:
+            num = re.sub(r"[,\.]", "", m.group(1))
+            if num.isdigit():
+                return int(num)
+
+    # Infer statutory non-EU tuition when DAAD says 'Tuition varies' or leaves blank on public universities
+    uni_low = (university or "").lower()
+    city_low = (city or "").lower()
+    state_low = (state or "").lower()
+    is_private = any(h in uni_low for h in PRIVATE_UNI_HINTS)
+    if is_private:
         return None
-    low = raw.lower()
-    if "no tuition" in low or "none" in low:
+
+    if "technical university of munich" in uni_low or uni_low == "tum":
+        return 4000
+    if "baden-württemberg" in state_low or city_low in BAWUE_PUBLIC_CITIES or any(
+        u in uni_low for u in ("stuttgart", "karlsruhe", "kit", "heidelberg", "mannheim", "freiburg", "tübingen", "hohenheim", "konstanz", "ulm")
+    ):
+        return 1500
+    if "rwth" in uni_low or "north rhine-westphalia" in state_low:
         return 0
-    m = re.search(r"(\d[\d,\.]*)\s*(?:eur|€)", raw, re.I)
-    if m:
-        num = re.sub(r"[,\.]", "", m.group(1))
-        if num.isdigit():
-            return int(num)
     return None
 
 
@@ -135,18 +171,20 @@ def daad_course_to_record(c: dict, fetched_at: str) -> ProgramRecord:
     lang_en = c.get("languageLevelEnglish") or ""
     lang_de = c.get("languageLevelGerman") or ""
     lang_parts = [p for p in (f"English: {lang_en}" if lang_en else "", f"German: {lang_de}" if lang_de else "") if p]
+    uni_name = (c.get("academy") or "").strip()
+    city_name = (c.get("city") or "").strip()
     return ProgramRecord(
         id=f"daad-{c['id']}",
-        university=(c.get("academy") or "").strip(),
+        university=uni_name,
         name=(c.get("courseName") or "").strip(),
-        city=(c.get("city") or "").strip(),
+        city=city_name,
         field=(c.get("subject") or "").strip(),
         degree="M.Sc." if "science" in (c.get("courseName") or "").lower() else "Master",
         duration_semesters=_parse_semesters(c.get("programmeDuration")),
         teaching_language=c.get("languages") or ["English"],
         intakes=_parse_intakes(c.get("beginning")),
         deadline_note=(c.get("applicationDeadline") or "").strip(),
-        tuition_non_eu_eur=_parse_tuition(tuition_str or cost_str),
+        tuition_non_eu_eur=_parse_tuition(tuition_str or cost_str, university=uni_name, city=city_name),
         semester_fee_note=" / ".join(p for p in (tuition_str, cost_str) if p),
         language_requirement="; ".join(lang_parts),
         url=url,
@@ -246,7 +284,22 @@ def build_db(db_path: Path = PROGRAMS_DB_PATH) -> dict:
     if EXTRACTED_PROGRAMS_PATH.exists():
         extracted = json.loads(EXTRACTED_PROGRAMS_PATH.read_text(encoding="utf-8"))
         for item in extracted:
-            rec = ProgramRecord.model_validate({**item, "source_type": "llm_extracted"})
+            enriched = dict(item)
+            if not enriched.get("intakes"):
+                inferred_intakes = []
+                if enriched.get("deadline_ws"):
+                    inferred_intakes.append("WS")
+                if enriched.get("deadline_ss"):
+                    inferred_intakes.append("SS")
+                enriched["intakes"] = inferred_intakes
+            if enriched.get("tuition_non_eu_eur") is None:
+                enriched["tuition_non_eu_eur"] = _parse_tuition(
+                    None,
+                    university=enriched.get("university", ""),
+                    city=enriched.get("city", ""),
+                    state=enriched.get("state", ""),
+                )
+            rec = ProgramRecord.model_validate({**enriched, "source_type": "llm_extracted"})
             _upsert(conn, rec)
             counts["llm_extracted"] += 1
 
@@ -271,7 +324,12 @@ def _row_to_dict(row: sqlite3.Row) -> dict:
     return d
 
 
-def query_programs(
+# DAAD catalog entries superseded by richer `curated_official` / `llm_extracted` records
+# (excluded during filtered search to prevent duplicate twin cards while keeping raw catalog intact)
+SUPERSEDED_DAAD_IDS = ("daad-10354", "daad-3736", "daad-3607")
+
+
+def search_programs_page(
     keyword: str | None = None,
     university: str | None = None,
     city: str | None = None,
@@ -281,22 +339,28 @@ def query_programs(
     max_ielts: float | None = None,
     gre_policy: str | None = None,
     source_type: str | None = None,
-    limit: int = 20,
+    limit: int = 30,
+    offset: int = 0,
     db_path: Path = PROGRAMS_DB_PATH,
-) -> list[dict]:
+) -> dict:
+    """Paginated program query returning `{items, total, limit, offset}` for fast Web UI filtering."""
     if not db_path.exists():
         build_db(db_path)
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
     clauses, params = [], []
+    if source_type != "daad_catalog":
+        placeholders = ",".join("?" for _ in SUPERSEDED_DAAD_IDS)
+        clauses.append(f"id NOT IN ({placeholders})")
+        params.extend(SUPERSEDED_DAAD_IDS)
     if keyword:
         terms = [t.strip().lower() for t in re.split(r"\s+OR\s+|[,|/]", keyword, flags=re.I) if t.strip()]
         if terms:
             or_parts = []
             for t in terms:
                 like = f"%{t}%"
-                or_parts.append("(LOWER(name) LIKE ? OR LOWER(field) LIKE ? OR LOWER(university) LIKE ? OR LOWER(notes) LIKE ?)")
-                params.extend([like, like, like, like])
+                or_parts.append("(LOWER(name) LIKE ? OR LOWER(field) LIKE ?)")
+                params.extend([like, like])
             clauses.append("(" + " OR ".join(or_parts) + ")")
     if university:
         clauses.append("LOWER(university) LIKE ?")
@@ -314,12 +378,14 @@ def query_programs(
         clauses.append("tuition_non_eu_eur IS NOT NULL AND tuition_non_eu_eur <= ?")
         params.append(int(max_tuition_eur))
     if max_ielts is not None:
-        clauses.append("ielts_min IS NOT NULL AND ielts_min <= ?")
+        # Exclude programs whose verified minimum IELTS exceeds the user's score,
+        # without wiping out DAAD catalog entries where numeric `ielts_min` is unpopulated (NULL).
+        clauses.append("(ielts_min IS NULL OR ielts_min <= ?)")
         params.append(float(max_ielts))
     if gre_policy:
         gp = gre_policy.lower()
         if gp in ("no_gre", "not_required", "none_or_optional"):
-            clauses.append("gre_policy IN ('none', 'optional', 'recommended')")
+            clauses.append("gre_policy != 'mandatory'")
         else:
             clauses.append("LOWER(gre_policy) = ?")
             params.append(gp)
@@ -328,17 +394,48 @@ def query_programs(
         params.append(source_type)
 
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    total = conn.execute(f"SELECT COUNT(*) FROM programs {where}", params).fetchone()[0]
     order = (
         "ORDER BY CASE source_type "
         "WHEN 'curated_official' THEN 0 "
         "WHEN 'llm_extracted' THEN 1 "
         "ELSE 2 END, university, name"
     )
-    sql = f"SELECT * FROM programs {where} {order} LIMIT ?"
-    params.append(max(1, min(limit, 100)))
-    rows = [_row_to_dict(r) for r in conn.execute(sql, params).fetchall()]
+    lim = max(1, min(limit, 100))
+    off = max(0, offset)
+    sql = f"SELECT * FROM programs {where} {order} LIMIT ? OFFSET ?"
+    rows = [_row_to_dict(r) for r in conn.execute(sql, [*params, lim, off]).fetchall()]
     conn.close()
-    return rows
+    return {"items": rows, "total": total, "limit": lim, "offset": off}
+
+
+def query_programs(
+    keyword: str | None = None,
+    university: str | None = None,
+    city: str | None = None,
+    language: str | None = None,
+    intake: str | None = None,
+    max_tuition_eur: int | None = None,
+    max_ielts: float | None = None,
+    gre_policy: str | None = None,
+    source_type: str | None = None,
+    limit: int = 20,
+    db_path: Path = PROGRAMS_DB_PATH,
+) -> list[dict]:
+    return search_programs_page(
+        keyword=keyword,
+        university=university,
+        city=city,
+        language=language,
+        intake=intake,
+        max_tuition_eur=max_tuition_eur,
+        max_ielts=max_ielts,
+        gre_policy=gre_policy,
+        source_type=source_type,
+        limit=limit,
+        offset=0,
+        db_path=db_path,
+    )["items"]
 
 
 def get_program_by_id(program_id: str, db_path: Path = PROGRAMS_DB_PATH) -> dict | None:

@@ -1,22 +1,29 @@
-# LLM, Agent & MCP
+# Core lightweight dependencies (0GB model bloat — installs in seconds!)
+# For optional local PyTorch bge-m3 / reranker inference: `pip install sentence-transformers>=3.0`
+
+# Web API & SSE Server
+fastapi>=0.115
+uvicorn>=0.32
+
+# LLM, Agent & MCP v2
 openai>=1.50
 mcp>=2.0
 langgraph>=0.2
+pydantic>=2.7
 
-# Data pipeline
+# Data pipeline & Live URL Inspector
 httpx>=0.27
+pysocks>=1.7
+socksio>=1.0
 trafilatura>=1.12
 beautifulsoup4>=4.12
 pypdf>=4.0
 pyyaml>=6.0
 python-dotenv>=1.0
 
-# Retrieval
-sentence-transformers>=3.0
-qdrant-client>=1.12
+# Lock-free Hybrid Retrieval
 rank-bm25>=0.2.2
-numpy
+numpy>=1.26
 
-# App & tests
-streamlit>=1.38
+# Testing
 pytest>=8.0

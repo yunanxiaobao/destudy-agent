@@ -9,7 +9,7 @@ import sys
 from rag.models import get_llm
 from rag.query_rewrite import rewrite_queries
 from rag.retriever import Hit, get_retriever
-from settings import OPENAI_MODEL, load_prompt
+from settings import RuntimeConfig, load_prompt
 
 
 def format_context(hits: list[Hit]) -> str:
@@ -23,12 +23,19 @@ def format_context(hits: list[Hit]) -> str:
     return "\n\n---\n\n".join(blocks)
 
 
-def answer(question: str, university: str | None = None, top_k: int = 6, rewrite: bool = True) -> dict:
-    extra = rewrite_queries(question) if rewrite else []
-    hits = get_retriever().search(question, extra_queries=extra, top_k=top_k, university=university)
+def answer(
+    question: str,
+    university: str | None = None,
+    top_k: int = 6,
+    rewrite: bool = True,
+    cfg: RuntimeConfig | None = None,
+) -> dict:
+    rc = cfg or RuntimeConfig.from_overrides()
+    extra = rewrite_queries(question, cfg=rc) if rewrite else []
+    hits = get_retriever().search(question, extra_queries=extra, top_k=top_k, university=university, cfg=rc)
     context = format_context(hits)
-    resp = get_llm().chat.completions.create(
-        model=OPENAI_MODEL,
+    resp = get_llm(rc).chat.completions.create(
+        model=rc.llm_model,
         temperature=0.1,
         messages=[
             {"role": "system", "content": load_prompt("rag_answer")},

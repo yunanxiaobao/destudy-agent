@@ -39,8 +39,10 @@ async def run_eval(cases: list[dict], engine: str = "react") -> dict:
     rows = []
     traces = []
     cls = LangGraphDeStudyAgent if engine == "langgraph" else DeStudyAgent
-    # Reuse one MCP subprocess across all cases (fresh history & empty profile per case)
-    async with cls(profile=Profile(), record_trace=False) as agent:
+    kwargs = {"profile": Profile(), "record_trace": False, "use_inprocess_tools": True}
+    if engine == "langgraph":
+        kwargs["fast_route"] = True
+    async with cls(**kwargs) as agent:
         for i, c in enumerate(cases, 1):
             agent.history.clear()
             agent.profile = Profile()
@@ -92,10 +94,14 @@ async def run_eval(cases: list[dict], engine: str = "react") -> dict:
         "avg_latency_ms": round(sum(r["latency_ms"] for r in rows) / n, 1),
         "p50_latency_ms": summary["p50_latency_ms"],
         "p95_latency_ms": summary["p95_latency_ms"],
+        "p50_ttft_ms": summary.get("p50_ttft_ms", 0.0),
+        "p95_ttft_ms": summary.get("p95_ttft_ms", 0.0),
+        "grounding_pass_rate": summary.get("grounding_pass_rate", 1.0),
         "avg_tokens": summary["avg_tokens"],
         "avg_tools": summary["avg_tools"],
         "tool_error_rate": summary["tool_error_rate"],
         "tool_counts": summary["tool_counts"],
+        "specialist_counts": summary.get("specialist_counts", {}),
         "crag_rewrites_total": sum(r.get("crag_rewrites", 0) for r in rows),
         "rows": rows,
     }

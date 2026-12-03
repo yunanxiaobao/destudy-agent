@@ -1,4 +1,4 @@
-"""DeStudy MCP Server — exposes German study-application tools over MCP.
+"""DeStudy MCP Server — exposes German study-application tools over MCP v2.
 
 Run (stdio):     python -m mcp_server.server
 Run (HTTP):      python -m mcp_server.server --http      (streamable-http on :8765)
@@ -13,30 +13,47 @@ from mcp.server.mcpserver import MCPServer
 
 from mcp_server import tools
 
-mcp = MCPServer("destudy", instructions=(
-    "Tools for planning applications to German universities (master's programs): "
-    "knowledge-base search over official pages, SQLite database of 1,600+ English-taught "
-    "German Master's programs, grade conversion, blocked-account calculation, and timeline."
-))
+mcp = MCPServer(
+    "destudy",
+    instructions=(
+        "Tools for planning applications to German universities (master's programs): "
+        "official knowledge-base search, live official webpage/PDF inspection, SQLite database "
+        "of 1,600+ English-taught German Master's programs, grade conversion, blocked-account "
+        "calculation, and backwards-planned application timeline."
+    ),
+)
 
 
-# ------------------------------------------------------------------ tools
 @mcp.tool()
-def search_knowledge(query: str, university: str | None = None, top_k: int = 5) -> list[dict]:
+def search_knowledge(
+    query: str,
+    university: str | None = None,
+    top_k: int = 5,
+    extra_queries: list[str] | None = None,
+) -> list[dict]:
     """Search official pages (university admission pages, DAAD, uni-assist, APS) with
-    hybrid retrieval + reranking. Use for any question about requirements, deadlines,
-    documents, language certificates, visa or APS. Queries in English or German work
-    best; you may call it several times with different phrasings.
+    hybrid retrieval + reranking and structured DAAD catalog fallback.
 
     Args:
-        query: search query
-        university: optional filter, e.g. "TU Dresden" (general DAAD/uni-assist pages are always included)
+        query: primary search query (English or German works best)
+        university: optional filter, e.g. "TU Dresden" (general DAAD/uni-assist/APS pages are always included)
         top_k: number of passages to return (1-10)
+        extra_queries: optional alternate phrasings (EN/DE) merged into a single rerank pass
     """
-    from rag.retriever import get_retriever
+    return tools.search_knowledge(query=query, university=university, top_k=top_k, extra_queries=extra_queries)
 
-    hits = get_retriever().search(query, top_k=max(1, min(top_k, 10)), university=university)
-    return [h.to_dict(max_chars=1200) for h in hits]
+
+@mcp.tool()
+def inspect_official_url(url: str, focus: str | None = None) -> dict:
+    """Fetch and read any public official university / DAAD / uni-assist webpage or PDF in real time.
+    Use this whenever the user shares a specific program URL or when a program's URL from
+    `search_programs` needs deeper verification of modules, deadlines, or language rules.
+
+    Args:
+        url: public http/https URL of the official admission page or PDF
+        focus: optional topic to prioritize in long pages (e.g. "language requirement IELTS deadline")
+    """
+    return tools.inspect_official_url(url=url, focus=focus)
 
 
 @mcp.tool()
@@ -64,13 +81,13 @@ def search_programs(
     gre_policy: str | None = None,
     limit: int = 10,
 ) -> list[dict]:
-    """Search the SQLite database of 1,600+ German Master's programs (DAAD catalog +
-    deep official records). Verified official university records are ranked first.
+    """Search the SQLite database of 1,600+ German Master's programs across all fields
+    (DAAD catalog + deep official records). Verified official university records are ranked first.
 
     Args:
-        keyword: subject or title keyword, e.g. "computer science", "artificial intelligence", "data science".
+        keyword: subject or title keyword, e.g. "computer science", "mechanical engineering", "economics".
                  For multiple alternatives, separate with " OR " (e.g. "Artificial Intelligence OR Machine Learning").
-        university: university substring, e.g. "KIT", "TUM", "Freiburg"
+        university: university substring, e.g. "KIT", "TUM", "Mannheim", "Heidelberg"
         city: German city, e.g. "Munich", "Berlin", "Dresden"
         language: teaching language, "English" or "German"
         intake: "WS" (winter) or "SS" (summer)
@@ -107,18 +124,46 @@ def build_timeline(
     has_language_score: bool = False,
 ) -> dict:
     """Build a backwards-planned application timeline (APS, language test, documents,
-    deadlines, blocked account, visa, housing).
-
-    Args:
-        intake: target semester, e.g. "WS2027" or "SS2027"
-        program_ids: ids from search_programs, used to take real deadlines into account
-        has_aps: whether the student already holds the APS certificate
-        has_language_score: whether the student already has the required language score
-    """
+    deadlines, blocked account, visa, housing)."""
     return tools.build_timeline(intake, program_ids, has_aps, has_language_score)
 
 
-# -------------------------------------------------------------- resources
+@mcp.tool()
+def evaluate_ects_alignment(
+    target_field: str,
+    completed_courses: str = "",
+    program_id: str | None = None,
+    university: str | None = None,
+    total_graduation_credits: float = 160.0,
+) -> dict:
+    """Evaluate undergraduate course alignment and Chinese-credit-to-ECTS conversion
+    against German Master's prerequisite module pillars (Theoretical CS, Math, Quant/BWL, Humanities)."""
+    return tools.evaluate_ects_alignment(
+        target_field=target_field,
+        completed_courses=completed_courses,
+        program_id=program_id,
+        university=university,
+        total_graduation_credits=total_graduation_credits,
+    )
+
+
+@mcp.tool()
+def build_document_checklist(
+    program_id: str | None = None,
+    bachelor_region: str = "cn_mainland",
+    joint_mode: str = "",
+    field: str = "",
+) -> dict:
+    """Generate a personalized German Master's application document & notarization checklist
+    tailored to program portal (uni-assist VPD vs direct), APS/joint-degree rules, and discipline."""
+    return tools.build_document_checklist(
+        program_id=program_id,
+        bachelor_region=bachelor_region,
+        joint_mode=joint_mode,
+        field=field,
+    )
+
+
 @mcp.resource("destudy://programs")
 def programs_resource() -> str:
     """Top curated and extracted programs in the database as JSON."""
@@ -131,7 +176,6 @@ def program_resource(program_id: str) -> str:
     return json.dumps(tools.get_program(program_id), ensure_ascii=False, indent=1, default=str)
 
 
-# ---------------------------------------------------------------- prompts
 @mcp.prompt()
 def application_checklist(program_id: str) -> str:
     """Generate a personalised document checklist for one program."""

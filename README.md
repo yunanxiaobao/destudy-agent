@@ -1,57 +1,88 @@
-# 🇩🇪 DeStudy Agent — 德国硕士申请 AI Agent
+# 🇩🇪 DeStudy v2 — 德国硕士申请开源 AI Agent 平台
 
-面向中国学生的德国硕士申请智能助手，整合 **结构化项目库（SQLite 1,611+ 德国英语硕士）** + **跨语言混合 RAG（中文问 → 检索德/英官方原文 → 带引用作答）** + **自研 MCP v2 Server** + **双引擎 Agent（手写 ReAct + LangGraph 状态机 / Corrective RAG / 并行工具 / 流式输出）** + **本地可观测性与三层离线评测体系**。
+面向所有留德硕士申请者的生产级开源智能顾问，整合 **全德 191 所高校 1,611+ 英语授课硕士库（SQLite）** + **三级跨语言知识瀑布流（精爬官网库 → 全专业 DAAD 目录兜底 → 实时解析任意官网链接）** + **双模可插拔 RAG（默认云端 API 0MB 下载秒开 / 可选本地 GPU FP16）** + **FastAPI (SSE) + React 19 现代工作台（支持公网多租户无状态部署与访客自带 API Key）** + **标准 MCP v2 Server**。
 
 ```mermaid
-flowchart TD
-    START((User Query)) --> R["route_intent (意图路由)"]
-    R -->|"单意图政策/要求问答 (crag)"| RET["crag_retrieve (MCP search_knowledge)"]
-    RET --> G{"bge-reranker 置信度\ntop_score >= 0.30 ?"}
-    G -->|"Yes"| SYN["crag_synthesize (流式带引用生成)"]
-    G -->|"No & rewrites < 1"| RW["crag_rewrite (中→德/英官方术语改写)"]
-    RW --> RET
-    G -->|"仍低分"| ABS["crag_abstain_flag (防幻觉拒答保护)"] --> SYN
-    R -->|"计算/筛选/时间线/多步 (agent)"| AG["agent_step (流式规划)"]
-    AG -->|"有 tool_calls"| PT["parallel_tools (asyncio.gather 并行执行 MCP 工具)"]
-    PT --> AG
-    AG -->|"无 tool_calls"| DONE((Streamed Answer + Trace))
-    SYN --> DONE
+flowchart LR
+    subgraph Web["React + TS + Tailwind 工作台"]
+        UI1["💬 60fps 流式顾问 + 官方引用抽屉"]
+        UI2["🎓 1,611 全德项目库多维筛选"]
+        UI3["🧮 巴伐利亚算分 / 自保金 / 倒推时间线"]
+        UI4["🔐 浏览器本地档案 & BYOK 密钥隔离"]
+    end
+
+    subgraph Server["双出口接入层"]
+        API["⚡ FastAPI + SSE (:8000)"]
+        MCP["🔌 MCP v2 Server (stdio / :8765)"]
+    end
+
+    subgraph Engine["无状态多租户内核"]
+        R["<1ms 混合规则预路由 + LLM 兜底"]
+        LG["LangGraph 多轮记忆 CRAG + 并发工具"]
+        T["进程内 0ms 工具执行器"]
+    end
+
+    subgraph Data["无锁三级知识层"]
+        K1["Tier 1: 官方网页分块 + 无锁 vectors.npz + BM25"]
+        K2["Tier 2: SQLite 1,611 全德全专业项目库"]
+        K3["Tier 3: SSRF 安全实时官网/PDF 解析器"]
+    end
+
+    Web <--> API
+    API --> R --> LG --> T
+    MCP --> T
+    T --> K1 & K2 & K3
 ```
 
-## 快速开始
+---
+
+## ✨ v2 核心特性亮点
+
+- **零门槛秒级启动（告别 4.5GB 模型强制下载）**：内置开箱即用的官方知识分块与结构化库，默认支持云端 Embedding/Rerank API（如 SiliconFlow 硅基流动免费/低价 `bge-m3` 接口）或纯词法 BM25 优雅降级；有显卡用户也可随时安装可选依赖启用本地 PyTorch FP16 推理。
+- **无状态公网多用户安全（BYOK 模式）**：个人申请档案、聊天历史与自定义 API Key 均隔离存储在访客浏览器 `localStorage` 中，后端零共享可变状态、零密钥落盘，可直接部署为实验室或公开在线 Demo。
+- **无锁并发向量检索**：以轻量压缩 `NumpyVectorStore (float16 .npz)` 替代本地单进程排他锁向量目录，Web 多 Worker、CLI 与离线评测可同时并发毫秒级读取。
+- **三级知识覆盖（不再局限于 CS）**：
+  1. **Tier 1（精校官网库）**：深度覆盖标杆院校申请截止日、模块学分、GRE 豁免等细则，点击 `[1]` 角标右侧滑出官方原文核查；
+  2. **Tier 2（全德 1,611 项目库自动兜底）**：覆盖全德 191 所高校的机械、电气、商科、经济、自然科学等全部英语硕士；
+  3. **Tier 3（实时官网阅读器 `inspect_official_url`）**：支持在对话框直接粘贴任意德国高校项目官网链接或 PDF，实时抓取正文评估要求。
+- **多模型生态原生兼容**：内置 **SiliconFlow、DeepSeek、通义千问（百炼）、OpenAI、Google Gemini、本地 Ollama** 一键预设，自动处理不同厂商的流式与 JSON 输出差异。
+
+---
+
+## 🚀 30 秒快速开始
+
+### 方式一：本地一键运行（推荐）
 
 ```bash
-python3.13 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env            # 填入 OPENAI_API_KEY / OPENAI_BASE_URL / OPENAI_MODEL
+# 1. 创建虚拟环境并安装轻量核心依赖（秒级完成，无需下载数 GB PyTorch）
+uv venv .venv --python 3.13
+uv pip install --python .venv -r requirements.txt
 
-# 1) 构建数据与索引
-python -m data_pipeline.ingest_daad        # 拉取 DAAD 全德英语授课硕士目录 (1,604 项目)
-python -m data_pipeline.crawl --clean      # 抓取并去噪目标高校 + DAAD/uni-assist/APS 官方页面
-python -m data_pipeline.extract_programs   # LLM + Pydantic 从官方页面抽取结构化项目字段入 SQLite
-python -m data_pipeline.programs_db        # 合并构建 data/programs.db
-python -m data_pipeline.chunk              # 按标题结构切块 -> data/chunks.jsonl
-python -m data_pipeline.index              # 本地 bge-m3 向量化 -> data/qdrant/
+# 2. 构建前端静态产物（首次或修改前端后执行）
+cd frontend && npm install && npm run build && cd ..
 
-# 2) 使用
-streamlit run app/streamlit_app.py         # 3 标签 Web UI：支持 LangGraph / ReAct 切换、流式输出、1,611 项目库、监控面板
-python -m agent.cli                        # 终端流式对话（默认 LangGraph，可加 --engine react）
-python -m rag.answer "TU Dresden 计算机硕士申请截止日期？"
+# 3. 启动单端口全栈服务（也可复制 .env.example 为 .env 预填默认 Key，或直接在网页右上角配置）
+.venv/Scripts/python -m backend.app      # Windows
+# .venv/bin/python -m backend.app        # macOS / Linux
+```
 
-# 3) 三层评测 & 单元测试
-python -m evaluation.eval_retrieval [--rewrite] [--no-filter]  # 检索消融 (Recall@5 / MRR)
-python -m evaluation.eval_e2e --limit 10                       # 端到端 Faithfulness / Relevancy / 拒答率
-python -m evaluation.eval_agent --engine langgraph             # Agent 轨迹评测（支持 langgraph / react 对照）
-pytest                                                         # 17 项单元与 MCP stdio 集成测试
+打开浏览器访问 **`http://localhost:8000`**：
+- 点击右上角 **「模型与个人档案」**，一键选择服务商预设（如 SiliconFlow / DeepSeek / OpenAI）填入 API Key 即可开始流式对话；
+- **「项目库」** 与 **「换算与时间线工具箱」** 无需消耗任何 API Token 即可免费检索与实时计算！
 
-# 4) Docker Compose 一键部署（挂载本地 data/ 与 HuggingFace 模型缓存）
-docker compose up --build -d                   # 启动 Streamlit Web UI -> http://localhost:8501
+> **前后端热更新开发模式**：终端 1 运行 `uvicorn backend.app:app --reload --port 8000`，终端 2 进入 `frontend/` 运行 `npm run dev`（访问 `http://localhost:5173`）。
+
+### 方式二：Docker Compose 一键部署
+
+```bash
+cp .env.example .env
+docker compose up --build -d                   # 启动全栈 Web 服务 -> http://localhost:8000
 docker compose --profile mcp up --build -d     # 同时启动独立 HTTP MCP Server -> http://localhost:8765/mcp
 ```
 
-> 也可以直接用 `make build-data`、`make ui`、`make cli`、`make test`、`make eval`、`make docker-up` 快捷运行。
+---
 
-## 在 Claude Desktop / Cursor 中使用 MCP Server
+## 🔌 在 Claude Desktop / Cursor 中接入 MCP Server
 
 ```json
 {
@@ -65,81 +96,56 @@ docker compose --profile mcp up --build -d     # 同时启动独立 HTTP MCP Ser
 }
 ```
 
-MCP 三大原语：
-- **Tools**：`search_knowledge`, `search_programs`, `get_program_stats`, `convert_grade`, `calc_blocked_account`, `build_timeline`
-- **Resources**：`destudy://programs`, `destudy://programs/{program_id}`
-- **Prompts**：`application_checklist`, `motivation_letter_review`
-
-## 项目库规模（SQLite `data/programs.db`）
-
-三层数据源按优先级合并（人工核对官方页 > LLM Pydantic 结构化抽取 > DAAD 国际项目目录）：
-- **总项目数**：`1,611`（覆盖 **191** 所德国高校）
-- **免非欧盟学费（0 EUR）**：`927` 个项目
-- **CS / AI / Data Science / Informatics 相关**：`237` 个项目
-- 支持按关键词（含 `OR` / 逗号多词匹配）、院校、城市、入学学期（WS/SS）、非欧盟学费上限、雅思上限、GRE 政策组合筛选。
+暴露的 MCP 原语：
+- **7 Tools**：`search_knowledge`, `inspect_official_url`, `search_programs`, `get_program_stats`, `convert_grade`, `calc_blocked_account`, `build_timeline`
+- **2 Resources**：`destudy://programs`, `destudy://programs/{program_id}`
+- **2 Prompts**：`application_checklist`, `motivation_letter_review`
 
 ---
 
-## 三层评测结果
+## 🛠️ 数据更新与本地向量构建（维护者 / 进阶用户）
 
-### 1. 跨语言检索消融（30 道中→德/英测试集，去噪扩容后 612 chunks）
+```bash
+# 刷新 DAAD 全德英语硕士目录并重建 SQLite 项目库
+python -m data_pipeline.ingest_daad
+python -m data_pipeline.programs_db
 
-| 检索方案 | Recall@5 | MRR | 说明 |
-|---|---:|---:|---|
-| `bm25` | 0.200 | 0.139 | 纯词面匹配在中文问→英/德文页场景召回低 |
-| `dense` (`bge-m3`) | 0.967 | 0.878 | 多语言语义对齐显著跃升，仅漏 1 条边界条款 |
-| `hybrid`（BM25 + dense 等权 RRF） | 0.800 | 0.636 | 等权 RRF 被 BM25 跨语言噪声拉低排名 |
-| `hybrid_rerank`（+ `bge-reranker-v2-m3`） | **1.000** | **0.942** | 混合 Top-30 候选 + 交叉编码重排，兼顾召回与精度 |
+# 可选：深度抓取 sources.yaml 中配置的德国高校官网并切块
+python -m data_pipeline.crawl --clean
+python -m data_pipeline.chunk
 
-### 2. 端到端生成质量 & 防幻觉拒答（LLM-as-a-Judge）
+# 可选：构建本地 float16 稠密向量索引 data/vectors.npz
+python -m data_pipeline.index --provider api     # 使用云端 API 生成向量（零本地显卡占用）
+# pip install -e ".[local]" && python -m data_pipeline.index --provider local
+```
 
-| 评测维度 | 样本数 | 结果 |
-|---|---:|---:|
-| Faithfulness（忠实度） | 10 道可答问题 | **0.975** |
-| Answer Relevancy（相关性） | 10 道可答问题 | **0.990** |
-| Citation Rate（强制引用覆盖率） | 10 道可答问题 | **100.0%** |
-| Hallucination Refusal Rate（防幻觉拒答率） | 8 道库外/陷阱前提题 | **100.0% (8/8)** |
-
-### 3. 双引擎 Agent 轨迹与效率对照（`evaluation/eval_agent.py`，12 项多步任务）
-
-| 指标 | 手写 ReAct (`react_agent.py`) | LangGraph + CRAG (`langgraph_agent.py`) |
-|---|---:|---:|
-| Tool Selection Accuracy（工具选择准确率） | **100.0% (12/12)** | **100.0% (12/12)** |
-| Answer Factuality / Pass Rate（任务通过率） | **100.0% (12/12)** | **100.0% (12/12)** |
-| Tool Error Rate（工具错误率） | **0.0%** | **0.0%** |
-| 单意图知识问答 Token（如 APS 费用 / 弗莱堡学费 / TUDA GRE） | `4,729–8,993` | **`2,124–2,653`（降幅 49%–75%）** |
-| CRAG 低置信度自动改写触发（库外题实测） | — | **1 次自动德/英改写重试 → 成功拒答** |
-| 平均 Token / 轮（12 题均值） | 7,707 | **7,601** |
-| P50 / Avg 端到端延迟 | **17.51s / 16.28s** | 20.73s / 23.18s（含路由开销与本地单卡 MPS 并发竞争） |
-| 交互体验 | 非流式 | **原生 Token 流式输出 + 节点级状态可视化** |
-
-> **架构取舍分析（面试重点）**：LangGraph 的意图路由 + CRAG 分支在单意图政策问答上省掉了完整多工具 Schema 上下文，**Token 成本下降 49%–75%**，并在库外题上显式触发低置信度自纠错与拒答保护；同时实测发现，路由器额外的一次 LLM 调用叠加本地单卡 MPS 并发重排竞争会抬高复杂多步任务的端到端总延迟——生产化优化方向为「轻量规则/小模型路由 + 独立批处理 Reranker 服务」。
+欢迎社区同学向 [`data_pipeline/sources.yaml`](data_pipeline/sources.yaml) 和 [`data/programs.yaml`](data/programs.yaml) 提交 PR 补充更多德国院校与专业！
 
 ---
 
-## 工程设计要点与踩坑复盘
+## 🧪 自动化测试与三层离线评测
 
-| 问题 | 解决与复盘 |
-|---|---|
-| 中文提问 vs 德/英官方网页 | `bge-m3` 跨语言向量 + LLM 英/德术语改写 + `bge-reranker-v2-m3` 重排 |
-| 等权 RRF 在跨语言场景拉低 MRR | 消融实验定位为 BM25 词面噪声被等权推前；改由混合检索扩大候选池（Top-30）再交 Cross-Encoder 精排 |
-| 元数据过滤丢召回 | Qdrant 原生 `Filter(should=[general, MatchText(university)])` 预过滤，避免小语料高校被 Top-K 截断 |
-| 爬虫噪音与重复 URL | 去跟踪参数（`pk_campaign` / `utm_*`）+ 全局/分源黑名单过滤隐私页、非德国页面及门户排障页，文档从 135 精简到 115（扩容 3 所高校后总块数反而更干净） |
-| 评测驱动发现的两个真实 Bug | ① 端到端评测早期 Faithfulness 虚低（0.588），定位为给裁判的 `sources` 被截断至 300 字导致误判，改为传递与生成器一致的完整 `context` 后恢复至 0.975；② Agent 轨迹评测发现 LLM 传入 `"AI OR ML"` 时单次 SQL `LIKE` 失配，升级多词 `OR` 拆分后任务通过率升至 100% |
-
-## 项目结构
-
-```
-data_pipeline/  crawl.py  ingest_daad.py  extract_programs.py  programs_db.py  chunk.py  index.py  sources.yaml
-rag/            retriever.py (hybrid+rerank)  query_rewrite.py  answer.py  models.py
-mcp_server/     server.py (MCPServer, mcp v2)  tools.py (纯函数 + SQLite 查询)
-agent/          react_agent.py (手写 ReAct)  langgraph_agent.py (LangGraph + CRAG + 并行工具 + 流式)  memory.py  tracer.py  cli.py
-app/            streamlit_app.py (双引擎流式对话 / 1,611 项目库筛选 / 可观测与评测面板)
-prompts/        agent_system.md  router.md  rag_answer.md  query_rewrite.md  extract_program.md
-evaluation/     testset.jsonl  refusal_testset.jsonl  agent_testset.jsonl  eval_retrieval.py  eval_e2e.py  eval_agent.py
-data/           programs.yaml  extracted_programs.json  facts.yaml  programs.db (generated)
-tests/          test_tools.py  test_rag.py  test_mcp_server.py  test_db_and_tracer.py  test_langgraph.py
-Dockerfile / docker-compose.yml / Makefile
+```bash
+pytest -v                                                      # 单元、架构、SSRF 防护、FastAPI SSE 与 MCP 集成测试
+python -m evaluation.eval_retrieval [--rewrite]                # 跨语言检索消融 (Recall@5 / MRR)
+python -m evaluation.eval_e2e --limit 10                       # 端到端忠实度 / 相关性 / 防幻觉拒答率
+python -m evaluation.eval_agent --engine langgraph             # Agent 多步工具轨迹评测
 ```
 
-> ⚠️ 所有申请信息以学校官网与使领馆最新公告为准。爬虫遵守 `robots.txt` 并限速，仅抓取公开页面。
+---
+
+## 📂 项目目录结构
+
+```text
+backend/        FastAPI 异步服务 (REST + SSE 流式对话 + 单端口托管前端 SPA)
+frontend/       React 19 + TypeScript + Vite + Tailwind CSS 现代工作台
+agent/          <1ms 混合预路由器 + LangGraph (多轮记忆 CRAG) + 手写 ReAct + 进程内工具执行器
+rag/            云端/本地可插拔 Provider + 无锁 NumpyVectorStore + BM25 + 实时官网解析器
+mcp_server/     MCP v2 标准服务端 (stdio & Streamable HTTP) 与纯函数工具集
+data_pipeline/  DAAD 目录同步、礼貌爬虫、LLM Pydantic 抽取、结构化分块与向量构建
+prompts/        路由、Agent 系统提示词、跨语言改写、带引用生成与结构化抽取模板
+evaluation/     检索消融、端到端 LLM-as-a-Judge 与 Agent 轨迹评测集
+tests/          全套单元、安全防护、API 流式与 MCP 协议集成测试
+```
+
+> ⚠️ 免责声明：德国高校录取政策、截止日期与签证金额可能随学期调整，所有申请决策请务必以学校官网及德国驻华使领馆/APS 最新官方公告为准。

@@ -10,3 +10,5 @@
 {"question": "APS 留德审核部一般国内申请人程序（C-Verfahren）的审核费是多少人民币？", "expected_tools": ["search_knowledge"], "must_contain": ["2500"]}
 {"question": "请帮我查一下弗莱堡大学和 TU Dresden 这两所计算机硕士，哪一所不收非欧盟学费，且两所的非欧盟冬季截止日期分别是几号？", "expected_tools": ["search_programs"], "must_contain": ["TU Dresden", "5", "31"]}
 {"question": "请问德国驻成都总领事馆 APS 审核加急通道的官方收费标准是多少？如果资料里没查到请直接告诉我。", "expected_tools": ["search_knowledge"], "must_contain": ["未", "没有", "无法", "查不到"], "match_mode": "any"}
+{"question": "我本科计算机只修过高数 10 学分、线代 4、数据结构 4、操作系统 4，没学过自动机，帮我核查申请德国 CS 硕士的 ECTS 先修课风险，并给出一份 TU Dresden CS (tud-cs) 的申请材料清单。", "expected_tools": ["evaluate_ects_alignment", "build_document_checklist"], "must_contain": ["Theoretical", "APS"], "match_mode": "any"}
+{"question": "我国内本科均分 86 分（满分100及格60），准备申 WS2027 入学，请同时帮我算一下：1）德国分是多少；2）12 个月签证自保金总额多少欧元；3）生成一份未考出语言且无 APS 的 WS2027 倒推时间表。", "expected_tools": ["convert_grade", "calc_blocked_account", "build_timeline"], "must_contain": ["2.0", "11904", "2027"]}
