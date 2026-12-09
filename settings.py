@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -24,6 +25,28 @@ FACTS_PATH = DATA_DIR / "facts.yaml"
 PROFILE_PATH = DATA_DIR / "profile.json"
 TRACES_PATH = DATA_DIR / "traces.jsonl"
 SESSIONS_DB_PATH = DATA_DIR / "sessions.db"
+DOCUMENTS_DIR = DATA_DIR / "documents"
+VAULT_DIR = DATA_DIR / "vault"
+AUTOMATION_SNAPSHOTS_DIR = DATA_DIR / "automation_snapshots"
+BROWSER_PROFILES_DIR = DATA_DIR / "browser_profiles"
+DESTUDY_HEADLESS = os.getenv("DESTUDY_HEADLESS", "false").strip().lower() in ("1", "true", "yes")
+DESTUDY_BROWSER_CHANNEL = os.getenv("DESTUDY_BROWSER_CHANNEL", "auto").strip().lower()
+MAX_DOCUMENT_UPLOAD_MB = float(os.getenv("DESTUDY_MAX_DOC_UPLOAD_MB", "25.0"))
+DEFAULT_PORTAL_MAX_PDF_MB = 10.0
+GENERIC_AGENT_MAX_STEPS = max(1, min(30, int(os.getenv("DESTUDY_GENERIC_AGENT_MAX_STEPS", "18"))))
+GENERIC_AGENT_MAX_TOKENS = max(1000, int(os.getenv("DESTUDY_GENERIC_AGENT_MAX_TOKENS", "24000")))
+GENERIC_AGENT_STAGNATION_LIMIT = max(2, min(8, int(os.getenv("DESTUDY_GENERIC_AGENT_STAGNATION_LIMIT", "3"))))
+STATUS_POLL_INTERVAL_HOURS = max(0.5, min(168.0, float(os.getenv("DESTUDY_STATUS_POLL_INTERVAL_HOURS", "12.0"))))
+_DEFAULT_SCHED_ENABLED = "false" if ("pytest" in sys.modules or "PYTEST_CURRENT_TEST" in os.environ) else "true"
+ENABLE_STATUS_SCHEDULER = os.getenv("DESTUDY_ENABLE_STATUS_SCHEDULER", _DEFAULT_SCHED_ENABLED).strip().lower() in (
+    "1",
+    "true",
+    "yes",
+)
+STATUS_SCHEDULER_TICK_SECONDS = max(5.0, float(os.getenv("DESTUDY_STATUS_SCHEDULER_TICK_SECONDS", "300.0")))
+IMAP_SOCKET_TIMEOUT_SECONDS = max(3.0, float(os.getenv("DESTUDY_IMAP_TIMEOUT_SECONDS", "15.0")))
+IMAP_INITIAL_LOOKBACK_DAYS = max(1, int(os.getenv("DESTUDY_IMAP_INITIAL_LOOKBACK_DAYS", "30")))
+IMAP_INITIAL_MAX_MESSAGES = max(1, int(os.getenv("DESTUDY_IMAP_INITIAL_MAX_MESSAGES", "100")))
 PROMPTS_DIR = ROOT / "prompts"
 FRONTEND_DIST_DIR = ROOT / "frontend" / "dist"
 

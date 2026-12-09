@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <title>HISinOne Start — Status Check</title>
+  <style>.hidden { display: none !important; }</style>
+</head>
+<body data-await-init="true">
+  <h1>HISinOne Bewerbungsportal</h1>
+  <div id="captcha-box" class="hidden">CAPTCHA Challenge</div>
+  <form id="hisLogin" onsubmit="return false;">
+    <input id="his-login-user" name="username" type="text" />
+    <input id="his-login-password" name="password" type="password" />
+    <button id="his-login-btn" type="button" data-action="hisinone-login">Anmelden</button>
+  </form>
+  <script>
+    (async function boot() {
+      const r = await fetch("/__api__/state");
+      const st = await r.json();
+      if (st.captcha_active) {
+        const c = document.getElementById("captcha-box");
+        c.classList.remove("hidden");
+        c.setAttribute("data-captcha-active", "true");
+      }
+      document.body.dataset.initDone = "true";
+    })();
+
+    document.getElementById("his-login-btn").addEventListener("click", async () => {
+      const email = document.getElementById("his-login-user").value;
+      const password = document.getElementById("his-login-password").value;
+      const r = await fetch("/__api__/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password }),
+      });
+      if (r.ok) {
+        window.location.href = "/status.html";
+      }
+    });
+  </script>
+</body>
+</html>

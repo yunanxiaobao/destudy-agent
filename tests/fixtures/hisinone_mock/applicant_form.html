@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <title>HISinOne — Angaben zur Person &amp; Vorstudium</title>
+  <style>.hidden { display: none !important; }</style>
+</head>
+<body data-await-init="true">
+  <div data-authenticated="true">Bewerberkonto aktiv</div>
+  <h1>Persönliche Angaben &amp; Hochschulzugangsberechtigung</h1>
+
+  <form id="ihreBewerbungForm" onsubmit="return false;">
+    <label for="ihreBewerbungForm:person:vorname">Vorname</label>
+    <input id="ihreBewerbungForm:person:vorname" type="text" required />
+
+    <label for="ihreBewerbungForm:person:nachname">Nachname</label>
+    <input id="ihreBewerbungForm:person:nachname" type="text" required />
+
+    <label for="ihreBewerbungForm:person:kontaktEmail">Kontakt-E-Mail</label>
+    <input id="ihreBewerbungForm:person:kontaktEmail" type="email" required />
+
+    <label for="ihreBewerbungForm:person:staatsangehoerigkeit">Staatsangehörigkeit</label>
+    <select id="ihreBewerbungForm:person:staatsangehoerigkeit">
+      <option value="Non-EU">Non-EU / Drittstaaten</option>
+      <option value="EU">EU / EWR</option>
+    </select>
+
+    <label for="ihreBewerbungForm:vorstudium:hochschule">Hochschule des Vorstudiums</label>
+    <input id="ihreBewerbungForm:vorstudium:hochschule" type="text" required />
+
+    <label for="ihreBewerbungForm:vorstudium:vorstudiumFach">Studiengang / Fachrichtung</label>
+    <input id="ihreBewerbungForm:vorstudium:vorstudiumFach" type="text" required />
+
+    <label for="ihreBewerbungForm:vorstudium:durchschnittsnote">Original-Durchschnittsnote</label>
+    <input id="ihreBewerbungForm:vorstudium:durchschnittsnote" type="text" required />
+
+    <label for="ihreBewerbungForm:vorstudium:deutscheNote">Deutsche Gesamtnote</label>
+    <input id="ihreBewerbungForm:vorstudium:deutscheNote" type="text" />
+
+    <label for="ihreBewerbungForm:vorstudium:sprachnachweis">Sprachnachweis Englisch</label>
+    <input id="ihreBewerbungForm:vorstudium:sprachnachweis" type="text" required />
+
+    <label for="ihreBewerbungForm:vorstudium:apsNummer">APS-Zertifikat</label>
+    <input id="ihreBewerbungForm:vorstudium:apsNummer" type="text" />
+
+    <label for="ihreBewerbungForm:vorstudium:kernmodule">Kernmodule &amp; ECTS</label>
+    <textarea id="ihreBewerbungForm:vorstudium:kernmodule"></textarea>
+
+    <div id="custom-dept-box" class="hidden">
+      <label for="ihreBewerbungForm:zusatz:schwerpunkt">Gewünschter Forschungsschwerpunkt (Freiburg CS)</label>
+      <select id="ihreBewerbungForm:zusatz:schwerpunkt">
+        <option value="">-- Bitte wählen --</option>
+        <option value="Artificial_Intelligence">Artificial Intelligence</option>
+        <option value="Cyber_Physical_Systems">Cyber-Physical Systems</option>
+      </select>
+    </div>
+
+    <button type="button" data-action="next-to-uploads" onclick="window.location.href='/uploads.html'">
+      Speichern und weiter zum Dokumentenupload
+    </button>
+  </form>
+
+  <script>
+    (async function init() {
+      const r = await fetch("/__api__/state");
+      const st = await r.json();
+      if (st.custom_questions_enabled) {
+        const box = document.getElementById("custom-dept-box");
+        box.classList.remove("hidden");
+        document.getElementById("ihreBewerbungForm:zusatz:schwerpunkt").required = true;
+      }
+      document.body.dataset.initDone = "true";
+    })();
+  </script>
+</body>
+</html>

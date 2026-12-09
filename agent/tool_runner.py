@@ -65,7 +65,17 @@ SHORTLIST_TOOL: dict[str, Any] = {
                 },
                 "status": {
                     "type": "string",
-                    "enum": ["interested", "preparing", "submitted"],
+                    "enum": [
+                        "interested",
+                        "preparing",
+                        "docs_ready",
+                        "ready_for_submit",
+                        "submitted",
+                        "under_review",
+                        "action_required",
+                        "admitted",
+                        "rejected",
+                    ],
                 },
                 "notes": {"type": "string", "description": "Key admission/deadline/ECTS note"},
             },

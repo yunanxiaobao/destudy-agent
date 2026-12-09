@@ -4,10 +4,13 @@ import {
   BrainCircuit,
   Calculator,
   GraduationCap,
+  Kanban,
+  KeyRound,
   Settings2,
   Terminal,
 } from "lucide-react";
 import {
+  fetchDocumentsApi,
   fetchHealth,
   fetchPresets,
   fetchProgramStats,
@@ -18,6 +21,8 @@ import {
 import { storage } from "./lib/storage";
 import type {
   BYOKConfig,
+  CredentialPromptContext,
+  DocumentItem,
   HealthInfo,
   MatchedProgramCard,
   ProgramItem,
@@ -28,12 +33,20 @@ import type {
 } from "./lib/types";
 import { AdvisorChatWorkspace } from "./components/AdvisorChatWorkspace";
 import { ApplicationToolkit } from "./components/ApplicationToolkit";
+import { ApplicationWorkbench } from "./components/ApplicationWorkbench";
+import { AutomationMonitorOverlay } from "./components/AutomationMonitorOverlay";
+import { CredentialPromptCard } from "./components/CredentialPromptCard";
+import { CredentialVaultModal } from "./components/CredentialVaultModal";
 import { GuidedAdvisorWizard } from "./components/GuidedAdvisorWizard";
 import { ObservabilityView } from "./components/ObservabilityView";
 import { ProfileSettingsModal } from "./components/ProfileSettingsModal";
 import { ProgramExplorer } from "./components/ProgramExplorer";
+import {
+   ProgramPipelineDrawer,
+  type DrawerTab,
+} from "./components/ProgramPipelineDrawer";
 
-type TabId = "wizard" | "chat" | "programs" | "toolkit" | "obs";
+type TabId = "wizard" | "chat" | "workbench" | "programs" | "toolkit" | "obs";
 
 export default function App() {
   const [tab, setTab] = useState<TabId>("wizard");
@@ -45,10 +58,24 @@ export default function App() {
   const [presets, setPresets] = useState<ProviderPreset[]>([]);
   const [stats, setStats] = useState<ProgramStats | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<"api" | "profile">("api");
+
+  // DeStudy v3 Milestone 1 workbench state
+  const [documents, setDocuments] = useState<DocumentItem[]>([]);
+  const [drawerProgramId, setDrawerProgramId] = useState<string | null>(null);
+  const [drawerInitialTab, setDrawerInitialTab] = useState<DrawerTab>("checklist");
+  const [vaultOpen, setVaultOpen] = useState(false);
+  const [credentialPrompt, setCredentialPrompt] = useState<CredentialPromptContext | null>(null);
+  const [credRefreshKey, setCredRefreshKey] = useState(0);
+  const [monitorRunId, setMonitorRunId] = useState<string | null>(null);
 
   // Cross-tab handoff state into AdvisorChatWorkspace
   const [chatIncomingPrompt, setChatIncomingPrompt] = useState("");
   const [chatSeedContext, setChatSeedContext] = useState("");
+
+  const refreshDocuments = () => {
+    fetchDocumentsApi().then(setDocuments).catch(() => {});
+  };
 
   useEffect(() => {
     storage.saveProfile(profile);
@@ -78,6 +105,7 @@ export default function App() {
         }
       })
       .catch(() => {});
+    refreshDocuments();
   }, []);
 
   const hasReadyKey = Boolean(config.llm_api_key?.trim() || health?.server_has_default_key);
@@ -185,7 +213,7 @@ export default function App() {
               <div className="flex items-center gap-2">
                 <span className="font-bold tracking-tight text-slate-900">DeStudy</span>
                 <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900">
-                  v2.5 Multi-Agent
+                  v3 Workbench
                 </span>
               </div>
               <p className="hidden text-[11px] text-slate-500 xl:block">
@@ -217,6 +245,22 @@ export default function App() {
             >
               <BrainCircuit className="h-3.5 w-3.5 text-amber-600" />
               <span>AI 顾问工作台</span>
+            </button>
+            <button
+              onClick={() => setTab("workbench")}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 sm:px-3 py-1.5 transition ${
+                tab === "workbench"
+                  ? "bg-white text-slate-900 shadow-2xs"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              <Kanban className="h-3.5 w-3.5 text-blue-600" />
+              <span>申请工作台</span>
+              {board.length > 0 && (
+                <span className="rounded-full bg-slate-900 px-1.5 py-0.2 text-[10px] font-bold text-amber-300">
+                  {board.length}
+                </span>
+              )}
             </button>
             <button
               onClick={() => setTab("programs")}
@@ -255,20 +299,30 @@ export default function App() {
             </button>
           </nav>
 
-          {/* Right BYOK & Profile button */}
-          <button
-            onClick={() => setSettingsOpen(true)}
-            className="relative inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 shadow-2xs"
-          >
-            <Settings2 className="h-4 w-4 text-slate-600" />
-            <span className="hidden sm:inline">模型与档案</span>
-            {!hasReadyKey && (
-              <span
-                title="尚未配置 API Key（向导仍可免 Key 生成确定性选校报告）"
-                className="h-2 w-2 rounded-full bg-amber-500"
-              />
-            )}
-          </button>
+          {/* Right Vault + BYOK & Profile buttons */}
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => setVaultOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 sm:px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 shadow-2xs"
+              title="管理本地加密门户凭证"
+            >
+              <KeyRound className="h-4 w-4 text-amber-600" />
+              <span className="hidden md:inline">凭证库</span>
+            </button>
+            <button
+              onClick={() => setSettingsOpen(true)}
+              className="relative inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 shadow-2xs"
+            >
+              <Settings2 className="h-4 w-4 text-slate-600" />
+              <span className="hidden sm:inline">模型与档案</span>
+              {!hasReadyKey && (
+                <span
+                  title="尚未配置 API Key（向导仍可免 Key 生成确定性选校报告）"
+                  className="h-2 w-2 rounded-full bg-amber-500"
+                />
+              )}
+            </button>
+          </div>
         </div>
       </header>
 
@@ -312,6 +366,26 @@ export default function App() {
               setChatIncomingPrompt("");
               setChatSeedContext("");
             }}
+            onOpenProgramDrawer={(it) => setDrawerProgramId(it.program_id)}
+          />
+        )}
+
+        {tab === "workbench" && (
+          <ApplicationWorkbench
+            board={board}
+            documents={documents}
+            config={config}
+            refreshKey={credRefreshKey}
+            onRefreshDocuments={refreshDocuments}
+            onBoardUpdate={setBoard}
+            onMutateShortlist={handleMutateShortlist}
+            onOpenProgramDrawer={(it, targetTab = "checklist") => {
+              setDrawerInitialTab(targetTab);
+              setDrawerProgramId(it.program_id);
+            }}
+            onOpenCredentialVault={() => setVaultOpen(true)}
+            onOpenCredentialPrompt={(ctx) => setCredentialPrompt(ctx)}
+            onJumpToPrograms={() => setTab("programs")}
           />
         )}
 
@@ -337,7 +411,11 @@ export default function App() {
 
       <ProfileSettingsModal
         open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
+        initialTab={settingsTab}
+        onClose={() => {
+          setSettingsOpen(false);
+          setSettingsTab("api");
+        }}
         presets={presets}
         serverHasDefaultKey={Boolean(health?.server_has_default_key)}
         config={config}
@@ -345,7 +423,62 @@ export default function App() {
         profile={profile}
         onSaveProfile={(nextProf) => {
           setProfile(nextProf);
-          syncWorkspaceState(nextProf, board).catch(() => {});
+          syncWorkspaceState(nextProf, board)
+            .then(() => setCredRefreshKey((k) => k + 1))
+            .catch(() => {});
+        }}
+      />
+
+      <ProgramPipelineDrawer
+        item={board.find((x) => x.program_id === drawerProgramId) || null}
+        initialTab={drawerInitialTab}
+        profile={profile}
+        documents={documents}
+        onClose={() => setDrawerProgramId(null)}
+        onDocumentsChanged={refreshDocuments}
+        onBoardUpdate={setBoard}
+        onMutateShortlist={handleMutateShortlist}
+        onOpenCredentialPrompt={(ctx) => setCredentialPrompt(ctx)}
+        onOpenProfileSettings={(targetTab = "profile") => {
+          setSettingsTab(targetTab);
+          setSettingsOpen(true);
+        }}
+        onOpenRunMonitor={(rid) => setMonitorRunId(rid)}
+        onAskAdvisor={(prompt) => jumpToAdvisorChat(prompt)}
+        config={config}
+        hasReadyLlmKey={hasReadyKey}
+        credentialRefreshKey={credRefreshKey}
+      />
+
+      <AutomationMonitorOverlay
+        runId={monitorRunId}
+        config={config}
+        onClose={() => setMonitorRunId(null)}
+        onOpenCredentialPrompt={(ctx) => setCredentialPrompt(ctx)}
+        onOpenProfileSettings={() => {
+          setSettingsTab("profile");
+          setSettingsOpen(true);
+        }}
+        onBoardUpdate={setBoard}
+        onRunMutated={() => setCredRefreshKey((k) => k + 1)}
+      />
+
+      <CredentialVaultModal
+        open={vaultOpen}
+        onClose={() => setVaultOpen(false)}
+        onOpenPromptCard={(ctx) => setCredentialPrompt(ctx)}
+        refreshTrigger={credRefreshKey}
+      />
+
+      <CredentialPromptCard
+        promptCtx={credentialPrompt}
+        onClose={() => setCredentialPrompt(null)}
+        onSaved={({ resumed_run }) => {
+          setCredentialPrompt(null);
+          setCredRefreshKey((k) => k + 1);
+          if (resumed_run) {
+            setMonitorRunId(resumed_run.run_id);
+          }
         }}
       />
     </div>

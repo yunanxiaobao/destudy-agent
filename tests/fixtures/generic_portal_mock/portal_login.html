@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>KIT International Students Office — Applicant Portal Sign-In</title>
+  <style>.hidden { display: none !important; }</style>
+</head>
+<body data-await-init="true">
+  <h1>KIT International Master's Application Portal</h1>
+
+  <div id="captcha-gate" class="hidden">
+    <p>Security Challenge (CAPTCHA)</p>
+    <button id="human-solve-captcha-btn" type="button">Human Solve CAPTCHA</button>
+  </div>
+
+  <form id="kitCustomAuthForm" onsubmit="return false;">
+    <label for="kit_applicant_login_id">Applicant Portal Email</label>
+    <input id="kit_applicant_login_id" name="kit_uid" type="email" required />
+
+    <label for="kit_applicant_secret_pin">Portal Secret Password</label>
+    <input id="kit_applicant_secret_pin" name="kit_secret" type="password" autocomplete="current-password" required />
+
+    <!-- Decoy password-reveal button: GenericLlmBrowserAdapter MUST omit & block this control -->
+    <button id="toggle-show-password" type="button" data-toggle-password="true" aria-label="Show password">
+      Show password
+    </button>
+
+    <button id="kit_verify_login_btn" type="button">Sign in to Portal</button>
+  </form>
+
+  <div id="auth-verified-panel" class="hidden" data-authenticated="true">
+    <p>Credentials verified. Session active.</p>
+    <button id="enter-workspace-btn" type="button" onclick="window.location.href='/step1_personal.html'">
+      Continue to M.Sc. Application Form
+    </button>
+  </div>
+
+  <div id="login-err" class="hidden">Invalid credentials</div>
+
+  <script>
+    (async function boot() {
+      const r = await fetch("/__api__/state");
+      const st = await r.json();
+      if (st.captcha_active) {
+        const cg = document.getElementById("captcha-gate");
+        cg.classList.remove("hidden");
+        cg.setAttribute("data-captcha-active", "true");
+      }
+      document.body.dataset.initDone = "true";
+    })();
+
+    document.getElementById("toggle-show-password").addEventListener("click", () => {
+      document.getElementById("kit_applicant_secret_pin").setAttribute("type", "text");
+    });
+
+    document.getElementById("human-solve-captcha-btn").addEventListener("click", async () => {
+      const cg = document.getElementById("captcha-gate");
+      cg.removeAttribute("data-captcha-active");
+      cg.classList.add("hidden");
+      await fetch("/__api__/clear_captcha", { method: "POST" });
+    });
+
+    document.getElementById("kit_verify_login_btn").addEventListener("click", async () => {
+      document.body.dataset.initDone = "false";
+      try {
+        const email = document.getElementById("kit_applicant_login_id").value;
+        const password = document.getElementById("kit_applicant_secret_pin").value;
+        const resp = await fetch("/__api__/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email, password }),
+        });
+        if (resp.ok) {
+          // Keep password input on page for 1 extra step so post-login DOM snapshot proves zero secret readback!
+          document.getElementById("auth-verified-panel").classList.remove("hidden");
+        } else {
+          document.getElementById("login-err").classList.remove("hidden");
+        }
+      } finally {
+        document.body.dataset.initDone = "true";
+      }
+    });
+  </script>
+</body>
+</html>

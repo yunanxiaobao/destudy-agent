@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>My assist — Application Form</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 680px; margin: 32px auto; padding: 20px; }
+    .field { margin-bottom: 12px; }
+    label { font-weight: 600; display: block; margin-bottom: 4px; }
+    input, select, textarea { width: 100%; padding: 7px; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body data-await-init="true">
+  <div data-authenticated="true">My assist · Application Form</div>
+  <h2>Applicant & Academic Background</h2>
+
+  <form id="applicant-form">
+    <div class="field">
+      <label for="applicant-email">Contact Email</label>
+      <input id="applicant-email" name="contact_email" type="email" required />
+    </div>
+    <div class="field">
+      <label for="field-citizenship">Citizenship Group</label>
+      <select id="field-citizenship" name="citizenship" required>
+        <option value="">-- Please choose --</option>
+        <option value="Non-EU">Non-EU / International</option>
+        <option value="EU">EU / EEA</option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="field-bachelor-uni">Bachelor Institution</label>
+      <input id="field-bachelor-uni" name="bachelor_university" type="text" required />
+    </div>
+    <div class="field">
+      <label for="field-major">Bachelor Major</label>
+      <input id="field-major" name="bachelor_major" type="text" required />
+    </div>
+    <div class="field">
+      <label for="field-gpa">Original GPA / Score</label>
+      <input id="field-gpa" name="gpa_score" type="text" required />
+    </div>
+    <div class="field">
+      <label for="field-german-grade">Converted German Grade</label>
+      <input id="field-german-grade" name="german_grade" type="text" />
+    </div>
+    <div class="field">
+      <label for="field-language">English Language Proof</label>
+      <input id="field-language" name="language_score" type="text" required />
+    </div>
+    <div class="field">
+      <label for="field-aps">APS Certificate Status / Number</label>
+      <input id="field-aps" name="aps_status" type="text" />
+    </div>
+    <div class="field">
+      <label for="field-courses">Core Courses & ECTS Summary</label>
+      <textarea id="field-courses" name="core_courses_ects" rows="2"></textarea>
+    </div>
+
+    <!-- Optional faculty-specific non-standard question enabled via mock server state -->
+    <div id="custom-question-wrap" class="field hidden">
+      <label for="custom_specialization_track">Preferred Specialization Track (Faculty Supplementary Question)</label>
+      <select id="custom_specialization_track" name="custom_specialization_track">
+        <option value="">-- Select Track --</option>
+        <option value="Distributed Systems & AI">Distributed Systems & AI</option>
+        <option value="Visual Computing">Visual Computing</option>
+      </select>
+    </div>
+
+    <button type="button" data-action="next-to-documents">Weiter zum Dokumentenupload</button>
+  </form>
+
+  <script>
+    async function initForm() {
+      const cfg = await fetch('/__api__/state').then(r => r.json());
+      if (cfg.custom_questions_enabled) {
+        document.getElementById('custom-question-wrap').classList.remove('hidden');
+        document.getElementById('custom_specialization_track').required = true;
+      }
+      document.body.dataset.initDone = 'true';
+    }
+
+    document.querySelector("[data-action='next-to-documents']").addEventListener('click', () => {
+      const data = {};
+      for (const el of document.querySelectorAll('#applicant-form input, #applicant-form select, #applicant-form textarea')) {
+        if (el.name) data[el.name] = el.value;
+      }
+      window.localStorage.setItem('ua_filled_form', JSON.stringify(data));
+      window.location.href = '/documents.html';
+    });
+
+    initForm();
+  </script>
+</body>
+</html>

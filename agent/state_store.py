@@ -133,6 +133,106 @@ CREATE TABLE IF NOT EXISTS lg_writes (
     task_path TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (thread_id, checkpoint_ns, checkpoint_id, task_id, write_idx)
 );
+
+-- DeStudy v3 Core Entities (strictly workspace-scoped, zero plaintext secrets)
+CREATE TABLE IF NOT EXISTS documents (
+    doc_id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL,
+    doc_type TEXT NOT NULL,
+    label TEXT NOT NULL,
+    version_tag TEXT NOT NULL DEFAULT 'v1',
+    target_program_id TEXT NOT NULL DEFAULT '',
+    original_filename TEXT NOT NULL,
+    stored_relpath TEXT NOT NULL,
+    mime_type TEXT NOT NULL DEFAULT 'application/pdf',
+    size_bytes INTEGER NOT NULL,
+    sha256 TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_documents_ws ON documents(workspace_id, doc_type, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS checklists (
+    item_id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL,
+    program_id TEXT NOT NULL,
+    req_key TEXT NOT NULL,
+    doc_type TEXT NOT NULL,
+    scope TEXT NOT NULL DEFAULT 'common',
+    category TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL,
+    requirement_note TEXT NOT NULL DEFAULT '',
+    required INTEGER NOT NULL DEFAULT 1,
+    allowed_formats TEXT NOT NULL DEFAULT 'pdf',
+    max_size_mb REAL NOT NULL DEFAULT 10.0,
+    bound_doc_id TEXT,
+    verify_status TEXT NOT NULL DEFAULT 'missing',
+    verify_note TEXT NOT NULL DEFAULT '',
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL,
+    UNIQUE(workspace_id, program_id, req_key)
+);
+CREATE INDEX IF NOT EXISTS idx_checklists_ws_prog ON checklists(workspace_id, program_id, sort_order ASC);
+
+CREATE TABLE IF NOT EXISTS credentials_meta (
+    credential_id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL,
+    portal_type TEXT NOT NULL,
+    portal_key TEXT NOT NULL,
+    display_name TEXT NOT NULL,
+    portal_url TEXT NOT NULL DEFAULT '',
+    login_account TEXT NOT NULL,
+    vault_backend TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(workspace_id, portal_key, login_account)
+);
+CREATE INDEX IF NOT EXISTS idx_credentials_ws ON credentials_meta(workspace_id, portal_type, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS automation_runs (
+    run_id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL,
+    program_id TEXT NOT NULL,
+    run_kind TEXT NOT NULL DEFAULT 'apply',
+    adapter_id TEXT NOT NULL,
+    status TEXT NOT NULL,
+    suspend_reason TEXT NOT NULL DEFAULT '',
+    current_step TEXT NOT NULL DEFAULT '',
+    credential_id TEXT NOT NULL DEFAULT '',
+    filled_fields_json TEXT NOT NULL DEFAULT '{}',
+    uploaded_files_json TEXT NOT NULL DEFAULT '[]',
+    screenshot_path TEXT NOT NULL DEFAULT '',
+    review_report_json TEXT NOT NULL DEFAULT '{}',
+    error_message TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_autoruns_ws_prog ON automation_runs(workspace_id, program_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS status_events (
+    event_id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL,
+    program_id TEXT NOT NULL,
+    stage TEXT NOT NULL,
+    source_channel TEXT NOT NULL,
+    summary TEXT NOT NULL DEFAULT '',
+    raw_excerpt TEXT NOT NULL DEFAULT '',
+    dedup_hash TEXT NOT NULL DEFAULT '',
+    detected_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_statusevents_ws_prog ON status_events(workspace_id, program_id, detected_at DESC);
+
+CREATE TABLE IF NOT EXISTS status_tracker_state (
+    workspace_id TEXT PRIMARY KEY,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    interval_hours REAL NOT NULL DEFAULT 12.0,
+    portal_polling_enabled INTEGER NOT NULL DEFAULT 1,
+    imap_polling_enabled INTEGER NOT NULL DEFAULT 1,
+    imap_last_uid INTEGER NOT NULL DEFAULT 0,
+    last_poll_at TEXT NOT NULL DEFAULT '',
+    last_poll_result_json TEXT NOT NULL DEFAULT '{}',
+    updated_at TEXT NOT NULL
+);
 """
 
 
@@ -362,7 +462,19 @@ class SessionStateStore:
         safe_prof = {
             k: v
             for k, v in profile.data.items()
-            if str(k).lower() not in ("llm_api_key", "rag_api_key", "api_key", "openai_api_key")
+            if str(k).lower()
+            not in (
+                "llm_api_key",
+                "rag_api_key",
+                "api_key",
+                "openai_api_key",
+                "password",
+                "secret",
+                "portal_password",
+                "imap_password",
+                "auth_code",
+                "credential_secret",
+            )
         }
         board_list = profile.board.to_list()
         now = _now_iso()
@@ -676,6 +788,721 @@ class SessionStateStore:
 
     async def save_workspace(self, workspace_id: str, profile: Profile) -> dict[str, Any]:
         return await asyncio.to_thread(self.save_workspace_sync, workspace_id, profile)
+
+    # -------------------------------------------------------------- v3 Local Documents Library
+    def insert_document_sync(
+        self,
+        workspace_id: str,
+        *,
+        doc_id: str,
+        doc_type: str,
+        label: str,
+        version_tag: str = "v1",
+        target_program_id: str = "",
+        original_filename: str,
+        stored_relpath: str,
+        mime_type: str = "application/pdf",
+        size_bytes: int,
+        sha256: str,
+    ) -> dict[str, Any]:
+        ws_id = sanitize_id(workspace_id, "ws")
+        did = sanitize_id(doc_id, "doc")
+        now = _now_iso()
+        row = {
+            "doc_id": did,
+            "workspace_id": ws_id,
+            "doc_type": str(doc_type).strip()[:48],
+            "label": (str(label).strip() or original_filename)[:120],
+            "version_tag": (str(version_tag).strip() or "v1")[:40],
+            "target_program_id": str(target_program_id or "").strip()[:120],
+            "original_filename": str(original_filename).strip()[:200],
+            "stored_relpath": str(stored_relpath).strip(),
+            "mime_type": str(mime_type or "application/pdf").strip()[:80],
+            "size_bytes": int(size_bytes),
+            "sha256": str(sha256).strip().lower(),
+            "created_at": now,
+            "updated_at": now,
+        }
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "INSERT INTO documents ("
+                "doc_id, workspace_id, doc_type, label, version_tag, target_program_id, "
+                "original_filename, stored_relpath, mime_type, size_bytes, sha256, created_at, updated_at"
+                ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    row["doc_id"],
+                    row["workspace_id"],
+                    row["doc_type"],
+                    row["label"],
+                    row["version_tag"],
+                    row["target_program_id"],
+                    row["original_filename"],
+                    row["stored_relpath"],
+                    row["mime_type"],
+                    row["size_bytes"],
+                    row["sha256"],
+                    row["created_at"],
+                    row["updated_at"],
+                ),
+            )
+        return row
+
+    def list_documents_sync(
+        self,
+        workspace_id: str,
+        *,
+        doc_type: str | None = None,
+        target_program_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        ws_id = sanitize_id(workspace_id, "ws")
+        clauses = ["workspace_id = ?"]
+        params: list[Any] = [ws_id]
+        if doc_type:
+            clauses.append("doc_type = ?")
+            params.append(doc_type.strip())
+        if target_program_id is not None and target_program_id != "":
+            clauses.append("(target_program_id = ? OR target_program_id = '')")
+            params.append(target_program_id.strip())
+        sql = f"SELECT * FROM documents WHERE {' AND '.join(clauses)} ORDER BY updated_at DESC, rowid DESC"
+        with self._connect() as conn:
+            rows = conn.execute(sql, params).fetchall()
+        return [dict(r) for r in rows]
+
+    def get_document_sync(self, workspace_id: str, doc_id: str) -> dict[str, Any] | None:
+        ws_id = sanitize_id(workspace_id, "ws")
+        did = sanitize_id(doc_id, "doc")
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM documents WHERE doc_id = ? AND workspace_id = ?",
+                (did, ws_id),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def update_document_sync(
+        self,
+        workspace_id: str,
+        doc_id: str,
+        *,
+        label: str | None = None,
+        doc_type: str | None = None,
+        version_tag: str | None = None,
+        target_program_id: str | None = None,
+    ) -> dict[str, Any] | None:
+        ws_id = sanitize_id(workspace_id, "ws")
+        did = sanitize_id(doc_id, "doc")
+        existing = self.get_document_sync(ws_id, did)
+        if not existing:
+            return None
+        next_label = (label.strip()[:120] if label is not None and label.strip() else existing["label"])
+        next_type = (doc_type.strip()[:48] if doc_type is not None and doc_type.strip() else existing["doc_type"])
+        next_ver = (version_tag.strip()[:40] if version_tag is not None and version_tag.strip() else existing["version_tag"])
+        next_prog = (
+            target_program_id.strip()[:120]
+            if target_program_id is not None
+            else existing["target_program_id"]
+        )
+        now = _now_iso()
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "UPDATE documents SET label = ?, doc_type = ?, version_tag = ?, target_program_id = ?, updated_at = ? "
+                "WHERE doc_id = ? AND workspace_id = ?",
+                (next_label, next_type, next_ver, next_prog, now, did, ws_id),
+            )
+        return self.get_document_sync(ws_id, did)
+
+    def delete_document_sync(self, workspace_id: str, doc_id: str) -> dict[str, Any] | None:
+        ws_id = sanitize_id(workspace_id, "ws")
+        did = sanitize_id(doc_id, "doc")
+        existing = self.get_document_sync(ws_id, did)
+        if not existing:
+            return None
+        now = _now_iso()
+        with self._lock, self._connect() as conn:
+            conn.execute("DELETE FROM documents WHERE doc_id = ? AND workspace_id = ?", (did, ws_id))
+            conn.execute(
+                "UPDATE checklists SET bound_doc_id = NULL, verify_status = 'missing', "
+                "verify_note = '原绑定材料已被移除，请重新绑定', updated_at = ? "
+                "WHERE workspace_id = ? AND bound_doc_id = ?",
+                (now, ws_id, did),
+            )
+        return existing
+
+    # -------------------------------------------------------------- v3 Dynamic Program Checklists
+    def list_checklist_items_sync(self, workspace_id: str, program_id: str) -> list[dict[str, Any]]:
+        ws_id = sanitize_id(workspace_id, "ws")
+        pid = str(program_id).strip()[:120]
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM checklists WHERE workspace_id = ? AND program_id = ? ORDER BY sort_order ASC, rowid ASC",
+                (ws_id, pid),
+            ).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["required"] = bool(d["required"])
+            out.append(d)
+        return out
+
+    def get_checklist_item_sync(self, workspace_id: str, program_id: str, item_id: str) -> dict[str, Any] | None:
+        ws_id = sanitize_id(workspace_id, "ws")
+        pid = str(program_id).strip()[:120]
+        iid = sanitize_id(item_id, "chk")
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM checklists WHERE item_id = ? AND workspace_id = ? AND program_id = ?",
+                (iid, ws_id, pid),
+            ).fetchone()
+        if not row:
+            return None
+        d = dict(row)
+        d["required"] = bool(d["required"])
+        return d
+
+    def upsert_checklist_items_sync(
+        self,
+        workspace_id: str,
+        program_id: str,
+        items: list[dict[str, Any]],
+        *,
+        force_reset: bool = False,
+    ) -> list[dict[str, Any]]:
+        ws_id = sanitize_id(workspace_id, "ws")
+        pid = str(program_id).strip()[:120]
+        now = _now_iso()
+        with self._lock, self._connect() as conn:
+            if force_reset:
+                conn.execute("DELETE FROM checklists WHERE workspace_id = ? AND program_id = ?", (ws_id, pid))
+
+            for idx, it in enumerate(items):
+                req_key = str(it["req_key"]).strip()[:64]
+                existing = conn.execute(
+                    "SELECT item_id, bound_doc_id, verify_status, verify_note FROM checklists "
+                    "WHERE workspace_id = ? AND program_id = ? AND req_key = ?",
+                    (ws_id, pid, req_key),
+                ).fetchone()
+                if existing:
+                    conn.execute(
+                        "UPDATE checklists SET doc_type = ?, scope = ?, category = ?, title = ?, "
+                        "requirement_note = ?, required = ?, allowed_formats = ?, max_size_mb = ?, "
+                        "sort_order = ?, updated_at = ? "
+                        "WHERE item_id = ?",
+                        (
+                            str(it.get("doc_type") or "other")[:48],
+                            str(it.get("scope") or "common")[:32],
+                            str(it.get("category") or "")[:80],
+                            str(it.get("title") or req_key)[:200],
+                            str(it.get("requirement_note") or "")[:600],
+                            1 if it.get("required", True) else 0,
+                            str(it.get("allowed_formats") or "pdf")[:32],
+                            float(it.get("max_size_mb") or 10.0),
+                            int(it.get("sort_order", idx)),
+                            now,
+                            existing["item_id"],
+                        ),
+                    )
+                else:
+                    iid = sanitize_id(it.get("item_id"), "chk") if it.get("item_id") else f"chk-{uuid.uuid4().hex[:12]}"
+                    conn.execute(
+                        "INSERT INTO checklists ("
+                        "item_id, workspace_id, program_id, req_key, doc_type, scope, category, title, "
+                        "requirement_note, required, allowed_formats, max_size_mb, bound_doc_id, "
+                        "verify_status, verify_note, sort_order, updated_at"
+                        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        (
+                            iid,
+                            ws_id,
+                            pid,
+                            req_key,
+                            str(it.get("doc_type") or "other")[:48],
+                            str(it.get("scope") or "common")[:32],
+                            str(it.get("category") or "")[:80],
+                            str(it.get("title") or req_key)[:200],
+                            str(it.get("requirement_note") or "")[:600],
+                            1 if it.get("required", True) else 0,
+                            str(it.get("allowed_formats") or "pdf")[:32],
+                            float(it.get("max_size_mb") or 10.0),
+                            it.get("bound_doc_id"),
+                            str(it.get("verify_status") or "missing")[:32],
+                            str(it.get("verify_note") or "")[:300],
+                            int(it.get("sort_order", idx)),
+                            now,
+                        ),
+                    )
+        return self.list_checklist_items_sync(ws_id, pid)
+
+    def update_checklist_binding_sync(
+        self,
+        workspace_id: str,
+        program_id: str,
+        item_id: str,
+        *,
+        bound_doc_id: str | None,
+        verify_status: str,
+        verify_note: str = "",
+    ) -> dict[str, Any] | None:
+        ws_id = sanitize_id(workspace_id, "ws")
+        pid = str(program_id).strip()[:120]
+        iid = sanitize_id(item_id, "chk")
+        now = _now_iso()
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE checklists SET bound_doc_id = ?, verify_status = ?, verify_note = ?, updated_at = ? "
+                "WHERE item_id = ? AND workspace_id = ? AND program_id = ?",
+                (bound_doc_id, str(verify_status)[:32], str(verify_note)[:300], now, iid, ws_id, pid),
+            )
+            if cur.rowcount == 0:
+                return None
+        return self.get_checklist_item_sync(ws_id, pid, iid)
+
+    # -------------------------------------------------------------- v3 Credentials Metadata (ZERO secrets)
+    def find_credential_meta_by_account_sync(
+        self,
+        workspace_id: str,
+        portal_key: str,
+        login_account: str,
+    ) -> dict[str, Any] | None:
+        ws_id = sanitize_id(workspace_id, "ws")
+        pkey = str(portal_key).strip()[:120]
+        acct = str(login_account).strip()[:160]
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM credentials_meta WHERE workspace_id = ? AND portal_key = ? AND login_account = ?",
+                (ws_id, pkey, acct),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def upsert_credential_meta_sync(
+        self,
+        workspace_id: str,
+        *,
+        portal_type: str,
+        portal_key: str,
+        display_name: str,
+        portal_url: str = "",
+        login_account: str,
+        vault_backend: str,
+        credential_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Idempotent Upsert on `(workspace_id, portal_key, login_account)` — never stores passwords."""
+        ws_id = sanitize_id(workspace_id, "ws")
+        pkey = str(portal_key).strip()[:120]
+        acct = str(login_account).strip()[:160]
+        ptype = str(portal_type).strip()[:48]
+        dname = (str(display_name).strip() or pkey)[:160]
+        purl = str(portal_url or "").strip()[:300]
+        vbackend = str(vault_backend).strip()[:32]
+        now = _now_iso()
+
+        with self._lock, self._connect() as conn:
+            existing = conn.execute(
+                "SELECT credential_id, created_at FROM credentials_meta "
+                "WHERE workspace_id = ? AND portal_key = ? AND login_account = ?",
+                (ws_id, pkey, acct),
+            ).fetchone()
+            if existing:
+                cid = existing["credential_id"]
+                created_at = existing["created_at"]
+                conn.execute(
+                    "UPDATE credentials_meta SET portal_type = ?, display_name = ?, portal_url = ?, "
+                    "vault_backend = ?, updated_at = ? WHERE credential_id = ? AND workspace_id = ?",
+                    (ptype, dname, purl, vbackend, now, cid, ws_id),
+                )
+            else:
+                cid = sanitize_id(credential_id, "cred") if credential_id else f"cred-{uuid.uuid4().hex[:12]}"
+                created_at = now
+                conn.execute(
+                    "INSERT INTO credentials_meta ("
+                    "credential_id, workspace_id, portal_type, portal_key, display_name, "
+                    "portal_url, login_account, vault_backend, created_at, updated_at"
+                    ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (cid, ws_id, ptype, pkey, dname, purl, acct, vbackend, created_at, now),
+                )
+        return {
+            "credential_id": cid,
+            "workspace_id": ws_id,
+            "portal_type": ptype,
+            "portal_key": pkey,
+            "display_name": dname,
+            "portal_url": purl,
+            "login_account": acct,
+            "vault_backend": vbackend,
+            "created_at": created_at,
+            "updated_at": now,
+        }
+
+    def list_credentials_meta_sync(
+        self,
+        workspace_id: str,
+        *,
+        portal_type: str | None = None,
+        portal_key: str | None = None,
+    ) -> list[dict[str, Any]]:
+        ws_id = sanitize_id(workspace_id, "ws")
+        clauses = ["workspace_id = ?"]
+        params: list[Any] = [ws_id]
+        if portal_type:
+            clauses.append("portal_type = ?")
+            params.append(portal_type.strip())
+        if portal_key:
+            clauses.append("portal_key = ?")
+            params.append(portal_key.strip())
+        sql = f"SELECT * FROM credentials_meta WHERE {' AND '.join(clauses)} ORDER BY updated_at DESC, rowid DESC"
+        with self._connect() as conn:
+            rows = conn.execute(sql, params).fetchall()
+        return [dict(r) for r in rows]
+
+    def get_credential_meta_sync(self, workspace_id: str, credential_id: str) -> dict[str, Any] | None:
+        ws_id = sanitize_id(workspace_id, "ws")
+        cid = sanitize_id(credential_id, "cred")
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM credentials_meta WHERE credential_id = ? AND workspace_id = ?",
+                (cid, ws_id),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def delete_credential_meta_sync(self, workspace_id: str, credential_id: str) -> dict[str, Any] | None:
+        ws_id = sanitize_id(workspace_id, "ws")
+        cid = sanitize_id(credential_id, "cred")
+        existing = self.get_credential_meta_sync(ws_id, cid)
+        if not existing:
+            return None
+        with self._lock, self._connect() as conn:
+            conn.execute("DELETE FROM credentials_meta WHERE credential_id = ? AND workspace_id = ?", (cid, ws_id))
+        return existing
+
+    # -------------------------------------------------------------- v3 Automation Runs & Safety Gate
+    def _deserialize_run_row(self, row: sqlite3.Row | Mapping[str, Any]) -> dict[str, Any]:
+        d = dict(row)
+        d["filled_fields"] = json.loads(d.pop("filled_fields_json", "{}") or "{}")
+        d["uploaded_files"] = json.loads(d.pop("uploaded_files_json", "[]") or "[]")
+        d["review_report"] = json.loads(d.pop("review_report_json", "{}") or "{}")
+        return d
+
+    def create_automation_run_sync(
+        self,
+        workspace_id: str,
+        *,
+        program_id: str,
+        adapter_id: str,
+        run_kind: str = "apply",
+        status: str = "queued",
+        suspend_reason: str = "",
+        current_step: str = "",
+        credential_id: str = "",
+    ) -> dict[str, Any]:
+        from automation.contracts import VALID_RUN_STATUSES, ForbiddenAutoSubmitError
+
+        if status not in VALID_RUN_STATUSES or status == "user_submitted":
+            raise ForbiddenAutoSubmitError(f"Illegal initial automation run status: {status!r}")
+        ws_id = sanitize_id(workspace_id, "ws")
+        rid = f"run-{uuid.uuid4().hex[:12]}"
+        now = _now_iso()
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "INSERT INTO automation_runs ("
+                "run_id, workspace_id, program_id, run_kind, adapter_id, status, suspend_reason, "
+                "current_step, credential_id, filled_fields_json, uploaded_files_json, "
+                "screenshot_path, review_report_json, error_message, created_at, updated_at"
+                ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', '[]', '', '{}', '', ?, ?)",
+                (
+                    rid,
+                    ws_id,
+                    str(program_id).strip()[:120],
+                    str(run_kind).strip()[:32],
+                    str(adapter_id).strip()[:32],
+                    status,
+                    str(suspend_reason).strip()[:48],
+                    str(current_step).strip()[:200],
+                    str(credential_id).strip()[:64],
+                    now,
+                    now,
+                ),
+            )
+        return self.get_automation_run_sync(ws_id, rid)  # type: ignore[return-value]
+
+    def get_automation_run_sync(self, workspace_id: str, run_id: str) -> dict[str, Any] | None:
+        ws_id = sanitize_id(workspace_id, "ws")
+        rid = sanitize_id(run_id, "run")
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM automation_runs WHERE run_id = ? AND workspace_id = ?",
+                (rid, ws_id),
+            ).fetchone()
+        return self._deserialize_run_row(row) if row else None
+
+    def list_automation_runs_sync(
+        self,
+        workspace_id: str,
+        *,
+        program_id: str | None = None,
+        limit: int = 30,
+    ) -> list[dict[str, Any]]:
+        ws_id = sanitize_id(workspace_id, "ws")
+        with self._connect() as conn:
+            if program_id:
+                rows = conn.execute(
+                    "SELECT * FROM automation_runs WHERE workspace_id = ? AND program_id = ? "
+                    "ORDER BY created_at DESC, rowid DESC LIMIT ?",
+                    (ws_id, program_id.strip(), limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM automation_runs WHERE workspace_id = ? "
+                    "ORDER BY created_at DESC, rowid DESC LIMIT ?",
+                    (ws_id, limit),
+                ).fetchall()
+        return [self._deserialize_run_row(r) for r in rows]
+
+    def update_automation_run_sync(
+        self,
+        workspace_id: str,
+        run_id: str,
+        *,
+        status: str | None = None,
+        suspend_reason: str | None = None,
+        current_step: str | None = None,
+        credential_id: str | None = None,
+        filled_fields: dict[str, Any] | None = None,
+        uploaded_files: list[dict[str, Any]] | None = None,
+        screenshot_path: str | None = None,
+        review_report: dict[str, Any] | None = None,
+        error_message: str | None = None,
+        actor: str = "system",
+    ) -> dict[str, Any] | None:
+        from automation.contracts import SubmissionSafetyGate
+        from automation.vault import SECRET_REDACTOR
+
+        ws_id = sanitize_id(workspace_id, "ws")
+        rid = sanitize_id(run_id, "run")
+        existing = self.get_automation_run_sync(ws_id, rid)
+        if not existing:
+            return None
+
+        next_status = status if status is not None else existing["status"]
+        SubmissionSafetyGate.validate_run_transition(
+            existing["status"],
+            next_status,
+            actor=actor,
+            run_kind=existing["run_kind"],
+        )
+
+        next_suspend = suspend_reason if suspend_reason is not None else existing["suspend_reason"]
+        next_step = current_step if current_step is not None else existing["current_step"]
+        next_cred = credential_id if credential_id is not None else existing["credential_id"]
+        next_fields = SECRET_REDACTOR.scrub_obj(filled_fields if filled_fields is not None else existing["filled_fields"])
+        next_files = uploaded_files if uploaded_files is not None else existing["uploaded_files"]
+        next_shot = screenshot_path if screenshot_path is not None else existing["screenshot_path"]
+        next_report = SECRET_REDACTOR.scrub_obj(review_report if review_report is not None else existing["review_report"])
+        next_err = SECRET_REDACTOR.scrub_text(error_message if error_message is not None else existing["error_message"])
+        now = _now_iso()
+
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "UPDATE automation_runs SET status = ?, suspend_reason = ?, current_step = ?, credential_id = ?, "
+                "filled_fields_json = ?, uploaded_files_json = ?, screenshot_path = ?, review_report_json = ?, "
+                "error_message = ?, updated_at = ? WHERE run_id = ? AND workspace_id = ?",
+                (
+                    next_status,
+                    str(next_suspend)[:48],
+                    str(next_step)[:200],
+                    str(next_cred)[:64],
+                    json.dumps(next_fields, ensure_ascii=False, default=str),
+                    json.dumps(next_files, ensure_ascii=False, default=str),
+                    str(next_shot)[:300],
+                    json.dumps(next_report, ensure_ascii=False, default=str),
+                    str(next_err)[:500],
+                    now,
+                    rid,
+                    ws_id,
+                ),
+            )
+        return self.get_automation_run_sync(ws_id, rid)
+
+    # -------------------------------------------------------------- v3 Status Events Timeline
+    def append_status_event_sync(
+        self,
+        workspace_id: str,
+        *,
+        program_id: str,
+        stage: str,
+        source_channel: str = "manual",
+        summary: str = "",
+        raw_excerpt: str = "",
+        dedup_hash: str = "",
+    ) -> dict[str, Any]:
+        from automation.vault import SECRET_REDACTOR
+
+        ws_id = sanitize_id(workspace_id, "ws")
+        pid = str(program_id).strip()[:120]
+        dhash = str(dedup_hash or "").strip()[:128]
+        now = _now_iso()
+
+        with self._lock, self._connect() as conn:
+            if dhash:
+                dup = conn.execute(
+                    "SELECT * FROM status_events WHERE workspace_id = ? AND program_id = ? AND dedup_hash = ?",
+                    (ws_id, pid, dhash),
+                ).fetchone()
+                if dup:
+                    out = dict(dup)
+                    out["deduplicated"] = True
+                    return out
+
+            eid = f"evt-{uuid.uuid4().hex[:12]}"
+            clean_summary = SECRET_REDACTOR.scrub_text(str(summary or "").strip()[:500])
+            clean_excerpt = SECRET_REDACTOR.scrub_text(str(raw_excerpt or "").strip()[:1500])
+            conn.execute(
+                "INSERT INTO status_events ("
+                "event_id, workspace_id, program_id, stage, source_channel, summary, raw_excerpt, dedup_hash, detected_at"
+                ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    eid,
+                    ws_id,
+                    pid,
+                    str(stage).strip()[:32],
+                    str(source_channel).strip()[:32],
+                    clean_summary,
+                    clean_excerpt,
+                    dhash,
+                    now,
+                ),
+            )
+        return {
+            "event_id": eid,
+            "workspace_id": ws_id,
+            "program_id": pid,
+            "stage": str(stage).strip()[:32],
+            "source_channel": str(source_channel).strip()[:32],
+            "summary": clean_summary,
+            "raw_excerpt": clean_excerpt,
+            "dedup_hash": dhash,
+            "detected_at": now,
+            "deduplicated": False,
+        }
+
+    def list_status_events_sync(
+        self,
+        workspace_id: str,
+        program_id: str | None = None,
+        *,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        ws_id = sanitize_id(workspace_id, "ws")
+        with self._connect() as conn:
+            if program_id:
+                rows = conn.execute(
+                    "SELECT * FROM status_events WHERE workspace_id = ? AND program_id = ? "
+                    "ORDER BY detected_at DESC, rowid DESC LIMIT ?",
+                    (ws_id, program_id.strip(), limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM status_events WHERE workspace_id = ? "
+                    "ORDER BY detected_at DESC, rowid DESC LIMIT ?",
+                    (ws_id, limit),
+                ).fetchall()
+        return [dict(r) for r in rows]
+
+    # -------------------------------------------------------------- v3 Milestone 4 Status Tracker State
+    def get_status_tracker_state_sync(self, workspace_id: str) -> dict[str, Any]:
+        from settings import STATUS_POLL_INTERVAL_HOURS
+
+        ws_id = sanitize_id(workspace_id, "ws")
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM status_tracker_state WHERE workspace_id = ?",
+                (ws_id,),
+            ).fetchone()
+        if not row:
+            return {
+                "workspace_id": ws_id,
+                "enabled": True,
+                "interval_hours": float(STATUS_POLL_INTERVAL_HOURS),
+                "portal_polling_enabled": True,
+                "imap_polling_enabled": True,
+                "imap_last_uid": 0,
+                "last_poll_at": "",
+                "last_poll_result": {},
+                "updated_at": "",
+            }
+        try:
+            res_obj = json.loads(row["last_poll_result_json"] or "{}")
+            if not isinstance(res_obj, dict):
+                res_obj = {}
+        except Exception:
+            res_obj = {}
+        return {
+            "workspace_id": row["workspace_id"],
+            "enabled": bool(row["enabled"]),
+            "interval_hours": float(row["interval_hours"]),
+            "portal_polling_enabled": bool(row["portal_polling_enabled"]),
+            "imap_polling_enabled": bool(row["imap_polling_enabled"]),
+            "imap_last_uid": int(row["imap_last_uid"] or 0),
+            "last_poll_at": str(row["last_poll_at"] or ""),
+            "last_poll_result": res_obj,
+            "updated_at": str(row["updated_at"] or ""),
+        }
+
+    def upsert_status_tracker_state_sync(
+        self,
+        workspace_id: str,
+        *,
+        enabled: bool | None = None,
+        interval_hours: float | None = None,
+        portal_polling_enabled: bool | None = None,
+        imap_polling_enabled: bool | None = None,
+        imap_last_uid: int | None = None,
+        last_poll_at: str | None = None,
+        last_poll_result: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        from automation.vault import SECRET_REDACTOR
+
+        ws_id = sanitize_id(workspace_id, "ws")
+        cur = self.get_status_tracker_state_sync(ws_id)
+        next_enabled = int(bool(cur["enabled"] if enabled is None else enabled))
+        next_interval = max(0.5, min(168.0, float(cur["interval_hours"] if interval_hours is None else interval_hours)))
+        next_portal = int(bool(cur["portal_polling_enabled"] if portal_polling_enabled is None else portal_polling_enabled))
+        next_imap = int(bool(cur["imap_polling_enabled"] if imap_polling_enabled is None else imap_polling_enabled))
+        next_uid = max(0, int(cur["imap_last_uid"] if imap_last_uid is None else imap_last_uid))
+        next_last_poll = str(cur["last_poll_at"] if last_poll_at is None else last_poll_at)
+        raw_res = cur["last_poll_result"] if last_poll_result is None else last_poll_result
+        clean_res = SECRET_REDACTOR.scrub_obj(raw_res if isinstance(raw_res, dict) else {})
+        now = _now_iso()
+
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "INSERT INTO status_tracker_state ("
+                "workspace_id, enabled, interval_hours, portal_polling_enabled, imap_polling_enabled, "
+                "imap_last_uid, last_poll_at, last_poll_result_json, updated_at"
+                ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(workspace_id) DO UPDATE SET "
+                "enabled = excluded.enabled, "
+                "interval_hours = excluded.interval_hours, "
+                "portal_polling_enabled = excluded.portal_polling_enabled, "
+                "imap_polling_enabled = excluded.imap_polling_enabled, "
+                "imap_last_uid = excluded.imap_last_uid, "
+                "last_poll_at = excluded.last_poll_at, "
+                "last_poll_result_json = excluded.last_poll_result_json, "
+                "updated_at = excluded.updated_at",
+                (
+                    ws_id,
+                    next_enabled,
+                    next_interval,
+                    next_portal,
+                    next_imap,
+                    next_uid,
+                    next_last_poll,
+                    json.dumps(clean_res, ensure_ascii=False, default=str),
+                    now,
+                ),
+            )
+        return self.get_status_tracker_state_sync(ws_id)
+
+    def list_workspace_ids_sync(self) -> list[str]:
+        with self._connect() as conn:
+            rows = conn.execute("SELECT workspace_id FROM workspaces ORDER BY updated_at DESC").fetchall()
+        return [str(r["workspace_id"]) for r in rows if r["workspace_id"]]
 
 
 def undefined_to_empty(val: Any) -> str:

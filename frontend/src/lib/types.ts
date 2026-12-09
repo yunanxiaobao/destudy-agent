@@ -88,13 +88,24 @@ export interface ChatMessage {
   isError?: boolean;
 }
 
+export type ApplicationStage =
+  | "interested"
+  | "preparing"
+  | "docs_ready"
+  | "ready_for_submit"
+  | "submitted"
+  | "under_review"
+  | "action_required"
+  | "admitted"
+  | "rejected";
+
 export interface ShortlistBoardItem {
   program_id: string;
   university?: string;
   name?: string;
   label?: string;
   tier: "reach" | "match" | "safe" | "undecided";
-  status: "interested" | "preparing" | "submitted";
+  status: ApplicationStage;
   notes?: string;
   url?: string;
 }
@@ -109,6 +120,8 @@ export interface ThreadSummaryItem {
 }
 
 export interface UserProfile {
+  given_name?: string;
+  family_name?: string;
   citizenship?: string;
   bachelor_background?: string;
   major?: string;
@@ -313,4 +326,277 @@ export interface WizardDiagnosis {
     disclaimer: string;
   };
   synced_profile: UserProfile;
+}
+
+// ---------------------------------------------------------------- DeStudy v3 Milestone 1 Types
+export type PortalType = "uni-assist" | "hisinone" | "university_portal" | "imap_email";
+export type AdapterId = "uni-assist" | "hisinone" | "generic_llm";
+
+export interface DocumentTypeOption {
+  id: string;
+  label: string;
+  default_scope: "common" | "program_specific";
+}
+
+export interface DocumentItem {
+  doc_id: string;
+  workspace_id: string;
+  doc_type: string;
+  label: string;
+  version_tag: string;
+  target_program_id: string;
+  original_filename: string;
+  stored_relpath: string;
+  mime_type: string;
+  size_bytes: number;
+  sha256: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DetectedPortalInfo {
+  adapter_id: AdapterId;
+  portal_type: PortalType;
+  portal_key: string;
+  display_name: string;
+  portal_url: string;
+  portal_label: string;
+  fallback_notice?: string;
+}
+
+export interface ChecklistBoundDocSummary {
+  doc_id: string;
+  label: string;
+  doc_type: string;
+  version_tag: string;
+  original_filename: string;
+  size_bytes: number;
+  sha256: string;
+}
+
+export type ChecklistVerifyStatus =
+  | "missing"
+  | "bound_valid"
+  | "invalid_format"
+  | "oversize"
+  | "waived";
+
+export interface ChecklistItem {
+  item_id: string;
+  workspace_id: string;
+  program_id: string;
+  req_key: string;
+  doc_type: string;
+  scope: "common" | "program_specific";
+  category: string;
+  title: string;
+  requirement_note: string;
+  required: boolean;
+  allowed_formats: string;
+  max_size_mb: number;
+  bound_doc_id: string | null;
+  bound_doc: ChecklistBoundDocSummary | null;
+  verify_status: ChecklistVerifyStatus;
+  verify_note: string;
+  sort_order: number;
+  updated_at: string;
+}
+
+export interface ChecklistReadiness {
+  ready: boolean;
+  required_total: number;
+  verified_required: number;
+  missing_required: { item_id: string; req_key: string; title: string }[];
+  invalid_or_oversize: {
+    item_id: string;
+    req_key: string;
+    title: string;
+    verify_status: string;
+    verify_note: string;
+  }[];
+  blocking_reason: string;
+}
+
+export interface ProgramChecklistResponse {
+  workspace_id: string;
+  program_id: string;
+  program_title: string;
+  detected_portal: DetectedPortalInfo;
+  items: ChecklistItem[];
+  readiness: ChecklistReadiness;
+}
+
+export interface VaultStatusInfo {
+  active_backend: "keyring" | "aes256gcm_file";
+  mode: string;
+  keyring_available: boolean;
+  encryption: string;
+}
+
+export interface CredentialMetaItem {
+  credential_id: string;
+  workspace_id: string;
+  portal_type: PortalType;
+  portal_key: string;
+  display_name: string;
+  portal_url: string;
+  login_account: string;
+  vault_backend: "keyring" | "aes256gcm_file";
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CredentialPromptContext {
+  portal_type: PortalType;
+  portal_key: string;
+  display_name: string;
+  portal_url?: string;
+  default_account?: string;
+  resume_run_id?: string;
+  auto_launch_resumed?: boolean;
+  program_title?: string;
+}
+
+export interface AutomationPreflightResponse {
+  workspace_id: string;
+  program_id: string;
+  program_title: string;
+  detected_portal: DetectedPortalInfo;
+  checklist_readiness: ChecklistReadiness;
+  credential_ready: boolean;
+  credential_id: string | null;
+  credential_account: string | null;
+  adapter_enabled?: boolean;
+  milestone_note?: string;
+  portal_busy_run_id?: string | null;
+  requires_byok_for_fallback?: boolean;
+  profile_legal_name_ready?: boolean;
+  ready_to_start: boolean;
+  safety_gate: string;
+}
+
+export interface PreSubmitReviewReportData {
+  run_id?: string;
+  program_id?: string;
+  adapter_id?: AdapterId;
+  portal_url?: string;
+  filled_fields?: Record<string, unknown>;
+  uploaded_files?: {
+    req_key: string;
+    doc_id: string;
+    filename: string;
+    sha256?: string;
+    size_bytes?: number;
+  }[];
+  screenshot_path?: string;
+  warnings?: string[];
+  agent_metrics?: {
+    mode?: string;
+    steps_used?: number;
+    max_steps?: number;
+    prompt_tokens?: number;
+    completion_tokens?: number;
+    total_tokens?: number;
+    max_tokens?: number;
+    intercepted_submit_attempts?: number;
+  };
+  safety_notice?: string;
+}
+
+export interface AutomationRunItem {
+  run_id: string;
+  workspace_id: string;
+  program_id: string;
+  run_kind: "apply" | "status_check";
+  adapter_id: AdapterId;
+  status:
+    | "queued"
+    | "running"
+    | "paused"
+    | "ready_for_user_submit"
+    | "user_submitted"
+    | "completed"
+    | "failed"
+    | "cancelled";
+  suspend_reason:
+    | ""
+    | "need_credential"
+    | "need_profile_name"
+    | "need_captcha"
+    | "need_payment"
+    | "ready_for_user_submit";
+  current_step: string;
+  credential_id: string;
+  filled_fields: Record<string, unknown>;
+  uploaded_files: { req_key: string; doc_id: string; filename: string; sha256?: string }[];
+  screenshot_path: string;
+  review_report: PreSubmitReviewReportData;
+  error_message: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface StatusEventItem {
+  event_id: string;
+  workspace_id: string;
+  program_id: string;
+  stage: ApplicationStage;
+  source_channel: "manual" | "automation_gate" | "portal_poll" | "imap_email";
+  summary: string;
+  raw_excerpt: string;
+  dedup_hash: string;
+  detected_at: string;
+}
+
+export interface StatusTrackerAlertItem {
+  program_id: string;
+  program_title: string;
+  stage: ApplicationStage;
+  summary: string;
+  source_channel: StatusEventItem["source_channel"];
+  detected_at: string;
+}
+
+export interface StatusTrackerStateInfo {
+  workspace_id: string;
+  enabled: boolean;
+  interval_hours: number;
+  portal_polling_enabled: boolean;
+  imap_polling_enabled: boolean;
+  imap_last_uid: number;
+  last_poll_at: string;
+  next_due_at: string;
+  is_overdue: boolean;
+  last_poll_result: Record<string, unknown>;
+  updated_at: string;
+}
+
+export interface StatusTrackerOverviewResponse {
+  workspace_id: string;
+  state: StatusTrackerStateInfo;
+  imap_configured: boolean;
+  imap_account: string;
+  imap_server: string;
+  tracked_programs_count: number;
+  alerts: StatusTrackerAlertItem[];
+  latest_events_by_program: Record<string, StatusEventItem>;
+}
+
+export interface StatusPollResultResponse {
+  ok: boolean;
+  workspace_id: string;
+  polled_at: string;
+  trigger: string;
+  checked_programs: string[];
+  new_events: StatusEventItem[];
+  skipped_busy_portals: string[];
+  captcha_skipped_portals: string[];
+  imap: {
+    configured: boolean;
+    account?: string;
+    scanned_messages: number;
+  };
+  errors: string[];
+  board: ShortlistBoardItem[];
+  overview: StatusTrackerOverviewResponse;
 }

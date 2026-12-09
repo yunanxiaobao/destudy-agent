@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>My assist — Course Search</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 680px; margin: 32px auto; padding: 20px; }
+    .card { border: 1px solid #cbd5e1; border-radius: 12px; padding: 18px; margin-bottom: 14px; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div id="authenticated-banner" data-authenticated="true" class="card">
+    My assist · Active Applicant Session
+  </div>
+
+  <div class="card">
+    <h2>Studienangebot suchen (Course Search)</h2>
+    <label for="intake-select">Semester</label>
+    <select id="intake-select" name="semester">
+      <option value="WS2027">WS2027</option>
+      <option value="SS2027">SS2027</option>
+      <option value="WS2028">WS2028</option>
+    </select>
+    <br /><br />
+    <label for="search-university">Hochschule (University)</label><br />
+    <input id="search-university" name="university" type="text" style="width:100%;padding:6px;" />
+    <br /><br />
+    <label for="search-program">Studiengang (Program)</label><br />
+    <input id="search-program" name="program" type="text" style="width:100%;padding:6px;" />
+    <br /><br />
+    <button type="button" data-action="search-program">Suchen</button>
+  </div>
+
+  <div id="search-results" class="card hidden">
+    <div id="matched-course-title"></div>
+    <button type="button" data-action="select-program">Auswählen (Add to selection)</button>
+  </div>
+
+  <div id="selection-ready" class="card hidden">
+    <button type="button" id="to-application-form-btn" data-action="next-to-form">Weiter zum Antrag</button>
+  </div>
+
+  <script>
+    document.querySelector("[data-action='search-program']").addEventListener('click', () => {
+      const sem = document.getElementById('intake-select').value;
+      const uni = document.getElementById('search-university').value;
+      const prog = document.getElementById('search-program').value;
+      window.localStorage.setItem('ua_selected_course', JSON.stringify({ sem, uni, prog }));
+      document.getElementById('matched-course-title').textContent = `${sem} · ${uni} — ${prog}`;
+      document.getElementById('search-results').classList.remove('hidden');
+    });
+
+    document.querySelector("[data-action='select-program']").addEventListener('click', () => {
+      document.getElementById('selection-ready').classList.remove('hidden');
+    });
+
+    document.querySelector("[data-action='next-to-form']").addEventListener('click', () => {
+      window.location.href = '/application_form.html';
+    });
+  </script>
+</body>
+</html>

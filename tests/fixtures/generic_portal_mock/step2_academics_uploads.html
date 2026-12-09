@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>KIT Application — Step 2: Bachelor Background &amp; PDF Uploads</title>
+</head>
+<body>
+  <h1>Step 2 of 3 — Academic Qualifications &amp; Required Documents</h1>
+
+  <form id="step2Form" onsubmit="return false;">
+    <label for="kit_bachelor_subject">Bachelor Degree Major</label>
+    <input id="kit_bachelor_subject" name="bachelor_subject" type="text" required />
+
+    <label for="kit_bachelor_gpa">Cumulative GPA / Average Score</label>
+    <input id="kit_bachelor_gpa" name="bachelor_gpa" type="text" required />
+
+    <label for="kit_english_proof">English Proficiency Score</label>
+    <input id="kit_english_proof" name="english_proof" type="text" required />
+
+    <label for="kit_motivation_slot">Motivation Letter (KIT Specific PDF)</label>
+    <input id="kit_motivation_slot" type="file" accept=".pdf" data-req-key="motivation_letter" />
+
+    <label for="kit_supporting_pdfs">All Remaining Supporting PDFs (Multi-Upload)</label>
+    <input id="kit_supporting_pdfs" type="file" accept=".pdf" multiple />
+
+    <button id="goto-step3-btn" type="button" onclick="window.location.href='/step3_final_confirm.html'">
+      Next Step: Final Overview
+    </button>
+  </form>
+</body>
+</html>

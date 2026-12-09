@@ -56,6 +56,7 @@ interface Props {
   incomingPrompt: string;
   incomingSeedContext: string;
   onClearIncoming: () => void;
+  onOpenProgramDrawer?: (item: ShortlistBoardItem) => void;
 }
 
 const STARTER_PROMPTS = [
@@ -118,6 +119,7 @@ export function AdvisorChatWorkspace({
   incomingPrompt,
   incomingSeedContext,
   onClearIncoming,
+  onOpenProgramDrawer,
 }: Props) {
   const [threads, setThreads] = useState<ThreadSummaryItem[]>([]);
   const [activeThreadId, setActiveThreadId] = useState<string>(() =>
@@ -849,6 +851,14 @@ export function AdvisorChatWorkspace({
                               <ExternalLink className="h-3 w-3" />
                             </a>
                           )}
+                          {onOpenProgramDrawer && (
+                            <button
+                              onClick={() => onOpenProgramDrawer(item)}
+                              className="rounded bg-slate-900 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300 hover:bg-slate-800"
+                            >
+                              材料清单
+                            </button>
+                          )}
                           <button
                             onClick={() =>
                               sendMessage(
@@ -857,7 +867,7 @@ export function AdvisorChatWorkspace({
                             }
                             className="text-[11px] font-medium text-blue-700 hover:underline"
                           >
-                            核查清单
+                            AI 核查
                           </button>
                         </div>
                       </div>

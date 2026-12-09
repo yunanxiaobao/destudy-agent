@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <title>HISinOne — Studienwunsch auswählen</title>
+</head>
+<body>
+  <div data-authenticated="true">Bewerberkonto aktiv</div>
+  <h1>Studienwunsch &amp; Bewerbungssemester</h1>
+
+  <form id="studienwunschForm" onsubmit="return false;">
+    <label for="studienwunschForm:bewerbungssemester">Bewerbungssemester</label>
+    <select id="studienwunschForm:bewerbungssemester">
+      <option value="WS2027">WS2027 (Wintersemester 2027/28)</option>
+      <option value="SS2027">SS2027 (Sommersemester 2027)</option>
+    </select>
+
+    <label for="studienwunschForm:abschluss">Angestrebter Abschluss</label>
+    <select id="studienwunschForm:abschluss">
+      <option value="">-- Bitte wählen --</option>
+      <option value="M.Sc.">Master of Science (M.Sc.)</option>
+      <option value="M.A.">Master of Arts (M.A.)</option>
+    </select>
+
+    <label for="studienwunschForm:studiengang">Studiengang</label>
+    <input id="studienwunschForm:studiengang" type="text" placeholder="z.B. Computer Science" />
+
+    <button type="button" data-action="confirm-studiengang" onclick="document.getElementById('picked').textContent='OK'">
+      Studienwunsch übernehmen
+    </button>
+    <span id="picked"></span>
+
+    <button type="button" data-action="next-to-applicant-form" onclick="window.location.href='/applicant_form.html'">
+      Weiter zu den Bewerbungsangaben
+    </button>
+  </form>
+</body>
+</html>

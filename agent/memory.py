@@ -13,7 +13,28 @@ from pydantic import BaseModel, Field
 from settings import PROFILE_PATH
 
 ShortlistTier = Literal["reach", "match", "safe", "undecided"]
-ShortlistStatus = Literal["interested", "preparing", "submitted"]
+ShortlistStatus = Literal[
+    "interested",
+    "preparing",
+    "docs_ready",
+    "ready_for_submit",
+    "submitted",
+    "under_review",
+    "action_required",
+    "admitted",
+    "rejected",
+]
+VALID_SHORTLIST_STATUSES: set[str] = {
+    "interested",
+    "preparing",
+    "docs_ready",
+    "ready_for_submit",
+    "submitted",
+    "under_review",
+    "action_required",
+    "admitted",
+    "rejected",
+}
 
 # Canonical alias mapping so free-form LLM updates merge cleanly into typed fields
 _FIELD_ALIASES: dict[str, str] = {
@@ -40,12 +61,23 @@ _FIELD_ALIASES: dict[str, str] = {
     "research": "research_experience",
     "internship": "research_experience",
     "gre": "gre_status",
+    "vorname": "given_name",
+    "first_name": "given_name",
+    "firstname": "given_name",
+    "passport_given_name": "given_name",
+    "nachname": "family_name",
+    "last_name": "family_name",
+    "lastname": "family_name",
+    "surname": "family_name",
+    "passport_family_name": "family_name",
 }
 
 
 class ApplicantProfile(BaseModel):
     """Canonical typed applicant profile shared across Wizard, Multi-Agent Chat, and Storage."""
 
+    given_name: str = ""
+    family_name: str = ""
     citizenship: str = ""
     bachelor_background: str = ""
     major: str = ""
@@ -141,7 +173,7 @@ class ApplicationBoard(BaseModel):
     ) -> ShortlistItem:
         pid = program_id.strip()
         valid_tiers = {"reach", "match", "safe", "undecided"}
-        valid_status = {"interested", "preparing", "submitted"}
+        valid_status = VALID_SHORTLIST_STATUSES
         t_val: ShortlistTier = tier if tier in valid_tiers else "undecided"  # type: ignore[assignment]
         s_val: ShortlistStatus = status if status in valid_status else "interested"  # type: ignore[assignment]
 
@@ -199,7 +231,18 @@ class ApplicationBoard(BaseModel):
 
 
 # Forbidden secret keys that must NEVER enter user profile memory
-_FORBIDDEN_MEMORY_KEYS = {"llm_api_key", "rag_api_key", "api_key", "openai_api_key"}
+_FORBIDDEN_MEMORY_KEYS = {
+    "llm_api_key",
+    "rag_api_key",
+    "api_key",
+    "openai_api_key",
+    "password",
+    "secret",
+    "portal_password",
+    "imap_password",
+    "auth_code",
+    "credential_secret",
+}
 
 
 @dataclass
@@ -264,7 +307,7 @@ class Profile:
                     name=str(raw_it.get("name") or ""),
                     label=str(raw_it.get("label") or ""),
                     tier=raw_it.get("tier") if raw_it.get("tier") in ("reach", "match", "safe", "undecided") else "undecided",
-                    status=raw_it.get("status") if raw_it.get("status") in ("interested", "preparing", "submitted") else "interested",
+                    status=raw_it.get("status") if raw_it.get("status") in VALID_SHORTLIST_STATUSES else "interested",
                     notes=str(raw_it.get("notes") or ""),
                     url=str(raw_it.get("url") or ""),
                 )
@@ -294,6 +337,8 @@ class Profile:
         return (self.typed.major or "").strip()
 
     def render(self) -> str:
+        from automation.vault import SECRET_REDACTOR
+
         parts: list[str] = []
         if self.data:
             parts.append("\n".join(f"- {k}: {v}" for k, v in self.typed.to_flat_dict().items()))
@@ -301,4 +346,4 @@ class Profile:
             parts.append("(empty – ask for key info when it matters)")
         if self.board.items:
             parts.append("\n### Shortlisted Candidate Programs (ApplicationBoard)\n" + self.board.render())
-        return "\n".join(parts)
+        return SECRET_REDACTOR.scrub_text("\n".join(parts))

@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <title>HISinOne Hochschulportal — Anmeldung &amp; Registrierung</title>
+  <style>.hidden { display: none !important; }</style>
+</head>
+<body data-await-init="true">
+  <h1>HISinOne Bewerbungsportal — University of Freiburg</h1>
+
+  <div id="authenticated-panel" class="hidden" data-authenticated="true">
+    <p>Angemeldet im HISinOne Bewerbungsportal.</p>
+    <button type="button" data-action="goto-degree-selection" onclick="window.location.href='/degree_program.html'">
+      Weiter zum Bewerbungsassistenten
+    </button>
+  </div>
+
+  <div id="captcha-box" class="hidden">
+    <p>Sicherheitsprüfung (CAPTCHA)</p>
+    <button id="human-solve-captcha-btn" type="button">CAPTCHA lösen (Human)</button>
+  </div>
+
+  <form id="loginForm" onsubmit="return false;">
+    <label for="loginForm:asdf">Benutzerkennung / E-Mail</label>
+    <input id="loginForm:asdf" name="loginForm:asdf" type="text" />
+
+    <label for="loginForm:fdsa">Passwort</label>
+    <input id="loginForm:fdsa" name="loginForm:fdsa" type="password" />
+
+    <button id="loginForm:login" type="button" data-action="hisinone-login">Anmelden</button>
+  </form>
+
+  <div id="his-login-error" class="hidden">Benutzerkennung oder Passwort ungültig</div>
+
+  <div id="his-account-not-found" class="hidden">
+    <p>Kein Bewerberkonto zu dieser E-Mail gefunden. Bitte führen Sie die Selbstregistrierung durch.</p>
+    <button id="open-reg-btn" type="button" data-action="open-self-registration">
+      Registrierung für Studieninteressierte öffnen
+    </button>
+  </div>
+
+  <section id="his-register-panel" class="hidden">
+    <h2>Selbstregistrierung (Vorname &amp; Nachname werden dauerhaft gespeichert)</h2>
+    <label for="regForm:regVorname">Vorname (Given Name)</label>
+    <input id="regForm:regVorname" name="reg_given_name" type="text" required />
+
+    <label for="regForm:regNachname">Nachname (Family Name)</label>
+    <input id="regForm:regNachname" name="reg_family_name" type="text" required />
+
+    <label for="regForm:regEmail">E-Mail-Adresse</label>
+    <input id="regForm:regEmail" name="reg_email" type="email" required />
+
+    <label for="regForm:regPassword">Passwort</label>
+    <input id="regForm:regPassword" name="reg_password" type="password" required />
+
+    <label for="regForm:regPasswordConfirm">Passwort wiederholen</label>
+    <input id="regForm:regPasswordConfirm" name="reg_password_confirm" type="password" required />
+
+    <label>
+      <input id="reg-privacy-accept" type="checkbox" /> Datenschutzhinweise akzeptieren
+    </label>
+
+    <button id="regForm:registerBtn" type="button" data-action="submit-self-registration">
+      Konto verbindlich anlegen (Registrieren)
+    </button>
+    <div id="his-reg-error" class="hidden"></div>
+  </section>
+
+  <div id="email-verification-box" class="hidden">
+    <p>Bitte bestätigen Sie den per E-Mail zugesandten Freischaltcode.</p>
+    <button id="human-confirm-activation-btn" type="button">E-Mail-Freischaltcode bestätigen (Human)</button>
+  </div>
+
+  <script>
+    (async function boot() {
+      const resp = await fetch("/__api__/state");
+      const st = await resp.json();
+      if ((document.cookie || "").includes("hisinone_session=valid")) {
+        document.getElementById("loginForm").classList.add("hidden");
+        document.getElementById("authenticated-panel").classList.remove("hidden");
+      }
+      if (st.captcha_active) {
+        const cb = document.getElementById("captcha-box");
+        cb.classList.remove("hidden");
+        cb.setAttribute("data-captcha-active", "true");
+      }
+      document.body.dataset.initDone = "true";
+    })();
+
+    document.getElementById("human-solve-captcha-btn").addEventListener("click", async () => {
+      const cb = document.getElementById("captcha-box");
+      cb.removeAttribute("data-captcha-active");
+      cb.classList.add("hidden");
+      await fetch("/__api__/clear_captcha", { method: "POST" });
+    });
+
+    document.getElementById("open-reg-btn").addEventListener("click", () => {
+      const panel = document.getElementById("his-register-panel");
+      panel.classList.remove("hidden");
+      panel.setAttribute("data-hisinone-register-form", "active");
+    });
+
+    document.getElementById("loginForm:login").addEventListener("click", async () => {
+      const email = document.getElementById("loginForm:asdf").value;
+      const password = document.getElementById("loginForm:fdsa").value;
+      const r = await fetch("/__api__/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password }),
+      });
+      if (r.status === 200) {
+        window.location.href = "/degree_program.html";
+      } else if (r.status === 404) {
+        const nf = document.getElementById("his-account-not-found");
+        nf.classList.remove("hidden");
+        nf.setAttribute("data-account-not-found", "true");
+      } else {
+        const err = document.getElementById("his-login-error");
+        err.classList.remove("hidden");
+        err.setAttribute("data-login-error", "true");
+      }
+    });
+
+    document.getElementById("regForm:registerBtn").addEventListener("click", async () => {
+      const payload = {
+        given_name: document.getElementById("regForm:regVorname").value,
+        family_name: document.getElementById("regForm:regNachname").value,
+        email: document.getElementById("regForm:regEmail").value,
+        password: document.getElementById("regForm:regPassword").value,
+        password_confirm: document.getElementById("regForm:regPasswordConfirm").value,
+      };
+      const r = await fetch("/__api__/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await r.json();
+      if (!r.ok) {
+        const err = document.getElementById("his-reg-error");
+        err.textContent = data.error || "Registrierung fehlgeschlagen";
+        err.classList.remove("hidden");
+        err.setAttribute("data-reg-error", "true");
+        return;
+      }
+      if (data.require_activation) {
+        const vbox = document.getElementById("email-verification-box");
+        vbox.classList.remove("hidden");
+        vbox.setAttribute("data-email-verification-active", "true");
+      } else {
+        window.location.href = "/degree_program.html";
+      }
+    });
+
+    document.getElementById("human-confirm-activation-btn").addEventListener("click", async () => {
+      const vbox = document.getElementById("email-verification-box");
+      vbox.removeAttribute("data-email-verification-active");
+      vbox.classList.add("hidden");
+      await fetch("/__api__/verify_activation", { method: "POST" });
+      window.location.href = "/degree_program.html";
+    });
+  </script>
+</body>
+</html>

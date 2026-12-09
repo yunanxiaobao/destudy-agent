@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>My assist — Login (Offline Fixture)</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 540px; margin: 40px auto; padding: 20px; }
+    .card { border: 1px solid #cbd5e1; border-radius: 12px; padding: 20px; margin-bottom: 16px; }
+    .hidden { display: none !important; }
+    .error { color: #b91c1c; background: #fef2f2; padding: 10px; border-radius: 8px; }
+  </style>
+</head>
+<body data-await-init="true">
+  <h1>uni-assist · My assist Portal</h1>
+
+  <div id="authenticated-banner" class="card hidden">
+    <strong>Signed in via persistent session cookie</strong>
+    <a href="/search.html">Go to Course Search</a>
+  </div>
+
+  <div id="captcha-box" class="card hidden">
+    <h2>Security Check (CAPTCHA / 2FA)</h2>
+    <p>Please complete human verification in the browser window.</p>
+    <button id="human-solve-captcha-btn" type="button">Human Verification Complete</button>
+  </div>
+
+  <form id="login-form" class="card">
+    <div>
+      <label for="login-email">E-Mail / Username</label><br />
+      <input id="login-email" name="email" type="email" style="width:100%;padding:8px;margin:6px 0 12px;" />
+    </div>
+    <div>
+      <label for="login-password">Passwort</label><br />
+      <input id="login-password" name="password" type="password" style="width:100%;padding:8px;margin:6px 0 12px;" />
+    </div>
+    <div id="login-error" class="error hidden">Invalid credentials</div>
+    <button id="login-btn" data-action="login" type="button" style="padding:10px 18px;">Anmelden</button>
+  </form>
+
+  <script>
+    async function boot() {
+      const cfg = await fetch('/__api__/state').then(r => r.json());
+      const captchaEl = document.getElementById('captcha-box');
+      if (cfg.captcha_active) {
+        captchaEl.classList.remove('hidden');
+        captchaEl.setAttribute('data-captcha-active', 'true');
+      }
+
+      if ((document.cookie || '').includes('ua_session=valid')) {
+        const banner = document.getElementById('authenticated-banner');
+        banner.classList.remove('hidden');
+        banner.setAttribute('data-authenticated', 'true');
+        document.getElementById('login-form').classList.add('hidden');
+      }
+      document.body.dataset.initDone = 'true';
+    }
+
+    document.getElementById('human-solve-captcha-btn').addEventListener('click', async () => {
+      const captchaEl = document.getElementById('captcha-box');
+      captchaEl.removeAttribute('data-captcha-active');
+      captchaEl.classList.add('hidden');
+      await fetch('/__api__/clear_captcha', { method: 'POST' });
+    });
+
+    document.getElementById('login-btn').addEventListener('click', async () => {
+      const email = document.getElementById('login-email').value;
+      const password = document.getElementById('login-password').value;
+      const res = await fetch('/__api__/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password }),
+      });
+      if (res.ok) {
+        window.location.href = '/search.html';
+      } else {
+        const errEl = document.getElementById('login-error');
+        errEl.classList.remove('hidden');
+        errEl.setAttribute('data-login-error', 'true');
+      }
+    });
+
+    boot();
+  </script>
+</body>
+</html>

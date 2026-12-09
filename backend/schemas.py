@@ -3,7 +3,9 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SecretStr
+
+from automation.contracts import AdapterId, ApplicationStage, PortalType
 
 
 class ChatHistoryItem(BaseModel):
@@ -45,7 +47,7 @@ class ShortlistMutateRequest(BaseModel):
     university: str = ""
     name: str = ""
     tier: Literal["reach", "match", "safe", "undecided"] | None = None
-    status: Literal["interested", "preparing", "submitted"] | None = None
+    status: ApplicationStage | None = None
     notes: str | None = None
     url: str = ""
 
@@ -105,4 +107,86 @@ class WizardStatePayload(BaseModel):
 class WizardEvaluateRequest(BaseModel):
     answers: WizardStatePayload
     workspace_id: str | None = None
+    config: ConfigOverride | None = None
+
+
+# ---------------------------------------------------------------- DeStudy v3 Milestone 1 Contracts
+class DocumentUpdateRequest(BaseModel):
+    label: str | None = Field(default=None, max_length=120)
+    doc_type: str | None = Field(default=None, max_length=48)
+    version_tag: str | None = Field(default=None, max_length=40)
+    target_program_id: str | None = Field(default=None, max_length=120)
+
+
+class ChecklistGenerateRequest(BaseModel):
+    force_reset: bool = False
+
+
+class ChecklistBindRequest(BaseModel):
+    doc_id: str | None = Field(default=None, max_length=64)
+    waived: bool = False
+
+
+class ChecklistCustomItemRequest(BaseModel):
+    title: str = Field(..., min_length=1, max_length=200)
+    doc_type: str = Field(default="other", max_length=48)
+    scope: Literal["common", "program_specific"] = "program_specific"
+    category: str = Field(default="自定义补充材料", max_length=80)
+    requirement_note: str = Field(default="", max_length=600)
+    required: bool = True
+    max_size_mb: float = Field(default=10.0, gt=0.1, le=50.0)
+
+
+class CredentialUpsertRequest(BaseModel):
+    portal_type: PortalType
+    portal_key: str = Field(..., min_length=1, max_length=120)
+    display_name: str = Field(default="", max_length=160)
+    portal_url: str = Field(default="", max_length=300)
+    login_account: str = Field(..., min_length=1, max_length=160)
+    secret: SecretStr = Field(..., min_length=1)
+    resume_run_id: str | None = Field(default=None, max_length=64)
+    auto_launch_resumed: bool = False
+
+
+class AutomationRunCreateRequest(BaseModel):
+    program_id: str = Field(..., min_length=1, max_length=120)
+    adapter_id: AdapterId | None = None
+    headless: bool | None = None
+    config: ConfigOverride | None = None
+
+
+class AutomationResumeRequest(BaseModel):
+    note: str = Field(default="", max_length=200)
+    headless: bool | None = None
+    config: ConfigOverride | None = None
+
+
+class AutomationCancelRequest(BaseModel):
+    reason: str = Field(default="用户主动终止了本次自动化运行", max_length=200)
+
+
+class AutomationConfirmSubmitRequest(BaseModel):
+    confirmed_by_human: bool = True
+    note: str = Field(default="", max_length=300)
+
+
+class StatusEventCreateRequest(BaseModel):
+    stage: ApplicationStage
+    source_channel: Literal["manual", "automation_gate", "portal_poll", "imap_email"] = "manual"
+    summary: str = Field(default="", max_length=500)
+    raw_excerpt: str = Field(default="", max_length=1500)
+    dedup_hash: str = Field(default="", max_length=128)
+
+
+class StatusTrackerConfigUpdateRequest(BaseModel):
+    enabled: bool | None = None
+    interval_hours: float | None = Field(default=None, ge=0.5, le=168.0)
+    portal_polling_enabled: bool | None = None
+    imap_polling_enabled: bool | None = None
+
+
+class StatusPollTriggerRequest(BaseModel):
+    program_id: str | None = Field(default=None, max_length=120)
+    include_portal: bool | None = None
+    include_imap: bool | None = None
     config: ConfigOverride | None = None

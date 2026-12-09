@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>My assist — Document Upload</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 680px; margin: 32px auto; padding: 20px; }
+    .slot { border: 1px solid #cbd5e1; border-radius: 10px; padding: 14px; margin-bottom: 12px; }
+  </style>
+</head>
+<body>
+  <div data-authenticated="true">My assist · Dokumentenupload</div>
+  <h2>Upload Application PDFs</h2>
+
+  <div class="slot">
+    <label>Passport PDF</label><br />
+    <input type="file" data-req-key="passport" accept=".pdf" />
+  </div>
+
+  <div class="slot">
+    <label>Program-Specific Motivation Letter PDF</label><br />
+    <input type="file" data-req-key="motivation_letter" accept=".pdf" />
+  </div>
+
+  <div class="slot">
+    <label>Additional Certificates & Transcripts (Multi-PDF Upload)</label><br />
+    <input id="multi-pdf-upload" type="file" multiple accept=".pdf" />
+  </div>
+
+  <ul id="uploaded-files-list"></ul>
+
+  <button type="button" data-action="confirm-upload">Dateien übernehmen</button>
+  <button type="button" data-action="next-to-review">Weiter zur Übersicht</button>
+
+  <script>
+    function collectFiles() {
+      const names = [];
+      for (const inp of document.querySelectorAll("input[type='file']")) {
+        for (const f of Array.from(inp.files || [])) {
+          names.push({ name: f.name, size: f.size, slot: inp.dataset.reqKey || 'multi' });
+        }
+      }
+      window.localStorage.setItem('ua_uploaded_files', JSON.stringify(names));
+      const ul = document.getElementById('uploaded-files-list');
+      ul.innerHTML = names.map(n => `<li>[${n.slot}] ${n.name} (${n.size} bytes)</li>`).join('');
+    }
+
+    for (const inp of document.querySelectorAll("input[type='file']")) {
+      inp.addEventListener('change', collectFiles);
+    }
+    document.querySelector("[data-action='confirm-upload']").addEventListener('click', collectFiles);
+    document.querySelector("[data-action='next-to-review']").addEventListener('click', () => {
+      collectFiles();
+      window.location.href = '/final_review.html';
+    });
+  </script>
+</body>
+</html>

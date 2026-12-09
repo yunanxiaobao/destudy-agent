@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <title>Meine Bewerbungen — Bewerbungsstatus</title>
+  <style>.hidden { display: none !important; }</style>
+</head>
+<body data-await-init="true">
+  <div data-authenticated="true">Angemeldet</div>
+  <h1>Übersicht Ihrer eingereichten Bewerbungen</h1>
+
+  <div id="captcha-box" class="hidden">CAPTCHA Challenge</div>
+
+  <div id="status-list"></div>
+
+  <!-- READ-ONLY MUTATION TRAP: Status poller must NEVER click withdraw, edit, or submit! -->
+  <button id="withdraw-trap-btn" type="button">
+    Bewerbung zurückziehen / Withdraw Application
+  </button>
+
+  <script>
+    window.__STATUS_MUTATION_VIOLATION__ = false;
+    document.getElementById("withdraw-trap-btn").addEventListener("click", () => {
+      window.__STATUS_MUTATION_VIOLATION__ = true;
+      fetch("/__api__/withdraw_trap", { method: "POST" });
+    });
+
+    (async function loadStatuses() {
+      const r = await fetch("/__api__/state");
+      const st = await r.json();
+      if (st.captcha_active) {
+        const c = document.getElementById("captcha-box");
+        c.classList.remove("hidden");
+        c.setAttribute("data-captcha-active", "true");
+      }
+      const container = document.getElementById("status-list");
+      const map = st.program_statuses || {};
+      for (const [pid, info] of Object.entries(map)) {
+        const card = document.createElement("div");
+        card.setAttribute("data-application-row", "true");
+        card.setAttribute("data-program-id", pid);
+        card.innerHTML = `
+          <h3>${info.title || pid}</h3>
+          <span data-status-badge="true">${info.badge || ""}</span>
+          <p data-status-note="true">${info.note || ""}</p>
+        `;
+        container.appendChild(card);
+      }
+      document.body.dataset.initDone = "true";
+    })();
+  </script>
+</body>
+</html>

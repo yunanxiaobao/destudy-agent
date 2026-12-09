@@ -1,19 +1,32 @@
 import { storage } from "./storage";
 import type {
+  AdapterId,
+  ApplicationStage,
+  AutomationPreflightResponse,
+  AutomationRunItem,
   BYOKConfig,
   ChatMessage,
+  CredentialMetaItem,
+  DocumentItem,
+  DocumentTypeOption,
   EngineType,
   GroundingStatusInfo,
   HealthInfo,
   IntakeFeasibilityInfo,
+  PortalType,
+  ProgramChecklistResponse,
   ProgramItem,
   ProgramStats,
   ProviderPreset,
   ShortlistBoardItem,
+  StatusEventItem,
+  StatusPollResultResponse,
+  StatusTrackerOverviewResponse,
   SubjectCategory,
   ThreadSummaryItem,
   UpcomingIntakeOption,
   UserProfile,
+  VaultStatusInfo,
   WizardAnswers,
   WizardDiagnosis,
 } from "./types";
@@ -447,4 +460,442 @@ export async function streamWizardEvaluate(
       }
     }
   }
+}
+
+// ---------------------------------------------------------------- DeStudy v3 Milestone 1 APIs
+async function extractApiError(r: Response, fallback: string): Promise<string> {
+  try {
+    const body = await r.json();
+    if (typeof body?.detail === "string") return body.detail;
+    if (body?.detail && typeof body.detail.message === "string") return body.detail.message;
+  } catch {
+    // ignore parse error
+  }
+  return `${fallback} (${r.status})`;
+}
+
+export async function fetchDocumentTypesApi(): Promise<DocumentTypeOption[]> {
+  const r = await fetch("/api/documents/types", { headers: wsHeaders() });
+  if (!r.ok) throw new Error(await extractApiError(r, "加载材料分类失败"));
+  const d = await r.json();
+  return d.types || [];
+}
+
+export async function fetchDocumentsApi(params?: {
+  docType?: string;
+  targetProgramId?: string;
+}): Promise<DocumentItem[]> {
+  const qs = new URLSearchParams();
+  if (params?.docType) qs.set("doc_type", params.docType);
+  if (params?.targetProgramId) qs.set("target_program_id", params.targetProgramId);
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  const r = await fetch(`/api/documents${suffix}`, { headers: wsHeaders() });
+  if (!r.ok) throw new Error(await extractApiError(r, "加载本地材料库失败"));
+  const d = await r.json();
+  return d.items || [];
+}
+
+export async function uploadDocumentApi(params: {
+  file: File;
+  docType: string;
+  label?: string;
+  versionTag?: string;
+  targetProgramId?: string;
+  autoBind?: boolean;
+}): Promise<{ document: DocumentItem; auto_bound_items: number }> {
+  const fd = new FormData();
+  fd.append("file", params.file);
+  fd.append("doc_type", params.docType);
+  fd.append("label", params.label || "");
+  fd.append("version_tag", params.versionTag || "v1");
+  fd.append("target_program_id", params.targetProgramId || "");
+  fd.append("auto_bind", String(params.autoBind ?? true));
+
+  const r = await fetch("/api/documents", {
+    method: "POST",
+    headers: wsHeaders(),
+    body: fd,
+  });
+  if (!r.ok) throw new Error(await extractApiError(r, "上传 PDF 失败"));
+  return r.json();
+}
+
+export async function deleteDocumentApi(docId: string): Promise<void> {
+  const r = await fetch(`/api/documents/${encodeURIComponent(docId)}`, {
+    method: "DELETE",
+    headers: wsHeaders(),
+  });
+  if (!r.ok) throw new Error(await extractApiError(r, "删除材料失败"));
+}
+
+export function getDocumentPreviewUrl(docId: string): string {
+  const wsId = encodeURIComponent(storage.getWorkspaceId());
+  return `/api/documents/${encodeURIComponent(docId)}/file?workspace_id=${wsId}`;
+}
+
+export async function fetchProgramChecklistApi(
+  programId: string
+): Promise<ProgramChecklistResponse> {
+  const r = await fetch(`/api/checklists/${encodeURIComponent(programId)}`, {
+    headers: wsHeaders(),
+  });
+  if (!r.ok) throw new Error(await extractApiError(r, "加载项目材料清单失败"));
+  return r.json();
+}
+
+export async function generateProgramChecklistApi(
+  programId: string,
+  forceReset = false
+): Promise<ProgramChecklistResponse> {
+  const r = await fetch(`/api/checklists/${encodeURIComponent(programId)}/generate`, {
+    method: "POST",
+    headers: wsHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ force_reset: forceReset }),
+  });
+  if (!r.ok) throw new Error(await extractApiError(r, "同步材料清单失败"));
+  return r.json();
+}
+
+export async function bindChecklistItemApi(
+  programId: string,
+  itemId: string,
+  payload: { doc_id: string | null; waived?: boolean }
+): Promise<ProgramChecklistResponse> {
+  const r = await fetch(
+    `/api/checklists/${encodeURIComponent(programId)}/items/${encodeURIComponent(itemId)}/bind`,
+    {
+      method: "PUT",
+      headers: wsHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify(payload),
+    }
+  );
+  if (!r.ok) throw new Error(await extractApiError(r, "绑定材料失败"));
+  return r.json();
+}
+
+export async function addCustomChecklistItemApi(
+  programId: string,
+  payload: {
+    title: string;
+    doc_type?: string;
+    scope?: "common" | "program_specific";
+    requirement_note?: string;
+    required?: boolean;
+    max_size_mb?: number;
+  }
+): Promise<ProgramChecklistResponse> {
+  const r = await fetch(`/api/checklists/${encodeURIComponent(programId)}/items`, {
+    method: "POST",
+    headers: wsHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify(payload),
+  });
+  if (!r.ok) throw new Error(await extractApiError(r, "新增清单项失败"));
+  return r.json();
+}
+
+export async function fetchCredentialsApi(): Promise<{
+  workspace_id: string;
+  vault_backend: "keyring" | "aes256gcm_file";
+  vault: VaultStatusInfo;
+  items: CredentialMetaItem[];
+}> {
+  const r = await fetch("/api/credentials", { headers: wsHeaders() });
+  if (!r.ok) throw new Error(await extractApiError(r, "加载安全凭证元数据失败"));
+  return r.json();
+}
+
+export async function upsertCredentialApi(payload: {
+  portal_type: PortalType;
+  portal_key: string;
+  display_name?: string;
+  portal_url?: string;
+  login_account: string;
+  secret: string;
+  resume_run_id?: string;
+  auto_launch_resumed?: boolean;
+}): Promise<{
+  ok: boolean;
+  operation: "created" | "updated";
+  credential: CredentialMetaItem;
+  resumed_run: AutomationRunItem | null;
+}> {
+  const r = await fetch("/api/credentials", {
+    method: "POST",
+    headers: wsHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify(payload),
+  });
+  if (!r.ok) throw new Error(await extractApiError(r, "保存加密凭证失败"));
+  return r.json();
+}
+
+export async function deleteCredentialApi(credentialId: string): Promise<void> {
+  const r = await fetch(`/api/credentials/${encodeURIComponent(credentialId)}`, {
+    method: "DELETE",
+    headers: wsHeaders(),
+  });
+  if (!r.ok) throw new Error(await extractApiError(r, "销毁凭证失败"));
+}
+
+export async function fetchAutomationPreflightApi(
+  programId: string
+): Promise<AutomationPreflightResponse> {
+  const r = await fetch(`/api/automation/preflight/${encodeURIComponent(programId)}`, {
+    headers: wsHeaders(),
+  });
+  if (!r.ok) throw new Error(await extractApiError(r, "执行网申预检失败"));
+  return r.json();
+}
+
+export async function createAutomationRunApi(params: {
+  program_id: string;
+  adapter_id?: AdapterId;
+  headless?: boolean;
+  config?: BYOKConfig;
+}): Promise<{
+  run: AutomationRunItem;
+  required_credential_prompt: AutomationPreflightResponse["detected_portal"] | null;
+  safety_gate: string;
+}> {
+  const bodyPayload: Record<string, unknown> = {
+    program_id: params.program_id,
+    adapter_id: params.adapter_id,
+    headless: params.headless,
+  };
+  if (params.config) {
+    bodyPayload.config = {
+      llm_api_key: params.config.llm_api_key || undefined,
+      llm_base_url: params.config.llm_base_url || undefined,
+      llm_model: params.config.llm_model || undefined,
+      fast_llm_model: params.config.fast_llm_model || undefined,
+    };
+  }
+  const r = await fetch("/api/automation/runs", {
+    method: "POST",
+    headers: wsHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify(bodyPayload),
+  });
+  if (!r.ok) throw new Error(await extractApiError(r, "启动网申任务失败"));
+  return r.json();
+}
+
+export async function fetchAutomationRunDetailApi(
+  runId: string
+): Promise<AutomationRunItem> {
+  const r = await fetch(`/api/automation/runs/${encodeURIComponent(runId)}`, {
+    headers: wsHeaders(),
+  });
+  if (!r.ok) throw new Error(await extractApiError(r, "加载运行详情失败"));
+  return r.json();
+}
+
+export async function resumeAutomationRunApi(
+  runId: string,
+  params?: { note?: string; headless?: boolean; config?: BYOKConfig }
+): Promise<{ ok: boolean; run: AutomationRunItem }> {
+  const bodyPayload: Record<string, unknown> = {
+    note: params?.note || "",
+    headless: params?.headless,
+  };
+  if (params?.config) {
+    bodyPayload.config = {
+      llm_api_key: params.config.llm_api_key || undefined,
+      llm_base_url: params.config.llm_base_url || undefined,
+      llm_model: params.config.llm_model || undefined,
+      fast_llm_model: params.config.fast_llm_model || undefined,
+    };
+  }
+  const r = await fetch(`/api/automation/runs/${encodeURIComponent(runId)}/resume`, {
+    method: "POST",
+    headers: wsHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify(bodyPayload),
+  });
+  if (!r.ok) throw new Error(await extractApiError(r, "恢复自动化运行失败"));
+  return r.json();
+}
+
+export async function cancelAutomationRunApi(
+  runId: string,
+  reason = "用户主动终止了本次自动化运行"
+): Promise<{ ok: boolean; run: AutomationRunItem }> {
+  const r = await fetch(`/api/automation/runs/${encodeURIComponent(runId)}/cancel`, {
+    method: "POST",
+    headers: wsHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ reason }),
+  });
+  if (!r.ok) throw new Error(await extractApiError(r, "取消自动化运行失败"));
+  return r.json();
+}
+
+export function getAutomationScreenshotUrl(runId: string, bustCache = ""): string {
+  const wsId = encodeURIComponent(storage.getWorkspaceId());
+  const v = bustCache ? `&t=${encodeURIComponent(bustCache)}` : "";
+  return `/api/automation/runs/${encodeURIComponent(runId)}/screenshot?workspace_id=${wsId}${v}`;
+}
+
+export async function streamAutomationRunEvents(
+  runId: string,
+  cb: {
+    onRunStatus?: (run: AutomationRunItem) => void;
+    onStepProgress?: (step: string, message: string) => void;
+    onInterrupt?: (
+      reason: "need_credential" | "need_captcha" | "need_payment" | "ready_for_user_submit",
+      content: Record<string, unknown>
+    ) => void;
+    onError?: (message: string) => void;
+  },
+  signal?: AbortSignal
+): Promise<void> {
+  const r = await fetch(
+    `/api/automation/runs/${encodeURIComponent(runId)}/events?follow=true`,
+    {
+      headers: wsHeaders(),
+      signal,
+    }
+  );
+  if (!r.ok || !r.body) {
+    throw new Error(await extractApiError(r, "订阅自动化实时状态流失败"));
+  }
+
+  const reader = r.body.getReader();
+  const decoder = new TextDecoder("utf-8");
+  let buffer = "";
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const parts = buffer.split("\n\n");
+    buffer = parts.pop() || "";
+
+    for (const block of parts) {
+      const line = block.split("\n").find((l) => l.startsWith("data: "));
+      if (!line) continue;
+      try {
+        const ev = JSON.parse(line.slice(6));
+        if (ev.kind === "run_status" && ev.content) {
+          cb.onRunStatus?.(ev.content as AutomationRunItem);
+        } else if (ev.kind === "step_progress" && ev.content) {
+          cb.onStepProgress?.(
+            String(ev.content.step || ""),
+            String(ev.content.message || "")
+          );
+        } else if (
+          ev.kind === "need_credential" ||
+          ev.kind === "need_captcha" ||
+          ev.kind === "need_payment" ||
+          ev.kind === "ready_for_user_submit"
+        ) {
+          cb.onInterrupt?.(ev.kind, (ev.content || {}) as Record<string, unknown>);
+        } else if (ev.kind === "error") {
+          cb.onError?.(String(ev.content || "运行异常"));
+        }
+      } catch {
+        // ignore malformed frame
+      }
+    }
+  }
+}
+
+export async function fetchAutomationRunsApi(
+  programId?: string
+): Promise<AutomationRunItem[]> {
+  const qs = programId ? `?program_id=${encodeURIComponent(programId)}` : "";
+  const r = await fetch(`/api/automation/runs${qs}`, { headers: wsHeaders() });
+  if (!r.ok) throw new Error(await extractApiError(r, "加载运行记录失败"));
+  const d = await r.json();
+  return d.items || [];
+}
+
+export async function confirmHumanSubmittedApi(
+  runId: string,
+  note = ""
+): Promise<{
+  ok: boolean;
+  run: AutomationRunItem;
+  board: ShortlistBoardItem[];
+  status_event: StatusEventItem;
+}> {
+  const r = await fetch(`/api/automation/runs/${encodeURIComponent(runId)}/confirm-submitted`, {
+    method: "POST",
+    headers: wsHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ confirmed_by_human: true, note }),
+  });
+  if (!r.ok) throw new Error(await extractApiError(r, "确认提交失败"));
+  return r.json();
+}
+
+export async function fetchStatusEventsApi(
+  programId: string
+): Promise<StatusEventItem[]> {
+  const r = await fetch(`/api/status-events/${encodeURIComponent(programId)}`, {
+    headers: wsHeaders(),
+  });
+  if (!r.ok) throw new Error(await extractApiError(r, "加载状态时间线失败"));
+  const d = await r.json();
+  return d.items || [];
+}
+
+export async function createStatusEventApi(
+  programId: string,
+  payload: {
+    stage: ApplicationStage;
+    summary?: string;
+    source_channel?: "manual" | "automation_gate" | "portal_poll" | "imap_email";
+  }
+): Promise<{ event: StatusEventItem; board: ShortlistBoardItem[] }> {
+  const r = await fetch(`/api/status-events/${encodeURIComponent(programId)}`, {
+    method: "POST",
+    headers: wsHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify(payload),
+  });
+  if (!r.ok) throw new Error(await extractApiError(r, "记录状态事件失败"));
+  return r.json();
+}
+
+export async function fetchStatusTrackerConfigApi(): Promise<StatusTrackerOverviewResponse> {
+  const r = await fetch("/api/status-tracker/config", { headers: wsHeaders() });
+  if (!r.ok) throw new Error(await extractApiError(r, "加载状态巡检配置失败"));
+  return r.json();
+}
+
+export async function updateStatusTrackerConfigApi(payload: {
+  enabled?: boolean;
+  interval_hours?: number;
+  portal_polling_enabled?: boolean;
+  imap_polling_enabled?: boolean;
+}): Promise<StatusTrackerOverviewResponse> {
+  const r = await fetch("/api/status-tracker/config", {
+    method: "PUT",
+    headers: wsHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify(payload),
+  });
+  if (!r.ok) throw new Error(await extractApiError(r, "更新巡检设置失败"));
+  return r.json();
+}
+
+export async function triggerManualStatusPollApi(payload?: {
+  program_id?: string;
+  include_portal?: boolean;
+  include_imap?: boolean;
+  config?: BYOKConfig;
+}): Promise<StatusPollResultResponse> {
+  const r = await fetch("/api/status-tracker/poll", {
+    method: "POST",
+    headers: wsHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({
+      program_id: payload?.program_id || undefined,
+      include_portal: payload?.include_portal,
+      include_imap: payload?.include_imap,
+      config: payload?.config
+        ? {
+            llm_api_key: payload.config.llm_api_key || undefined,
+            llm_base_url: payload.config.llm_base_url || undefined,
+            llm_model: payload.config.llm_model || undefined,
+            fast_llm_model: payload.config.fast_llm_model || undefined,
+          }
+        : undefined,
+    }),
+  });
+  if (!r.ok) throw new Error(await extractApiError(r, "执行状态巡检失败"));
+  return r.json();
 }

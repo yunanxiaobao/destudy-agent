@@ -66,6 +66,8 @@ class TurnTrace:
         return [s.name for s in self.tool_spans]
 
     def to_dict(self, redact_text: bool = False) -> dict[str, Any]:
+        from automation.vault import SECRET_REDACTOR
+
         d = asdict(self)
         d["tool_names"] = self.tool_names
         if redact_text:
@@ -74,7 +76,7 @@ class TurnTrace:
             for ts in d.get("tool_spans", []):
                 ts["args"] = {}
                 ts["result_preview"] = ""
-        return d
+        return SECRET_REDACTOR.scrub_obj(d)
 
 
 def append_trace(trace: TurnTrace, path: Path = TRACES_PATH) -> None:

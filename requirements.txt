@@ -4,6 +4,12 @@
 # Web API & SSE Server
 fastapi>=0.115
 uvicorn>=0.32
+python-multipart>=0.0.9
+
+# Local Credential Vault (OS Keychain + AES-256-GCM fallback) & Browser Automation
+keyring>=25.0
+cryptography>=42.0
+playwright>=1.49
 
 # LLM, Agent & MCP v2
 openai>=1.50

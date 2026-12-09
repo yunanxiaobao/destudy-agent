@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>KIT Application — Step 1: Personal Data &amp; Term</title>
+</head>
+<body>
+  <h1>Step 1 of 3 — Applicant Identity &amp; Admission Term</h1>
+
+  <form id="step1Form" onsubmit="return false;">
+    <label for="kit_given_name">Passport Given Name</label>
+    <input id="kit_given_name" name="given_name" type="text" required />
+
+    <label for="kit_family_name">Passport Family Name</label>
+    <input id="kit_family_name" name="family_name" type="text" required />
+
+    <label for="kit_citizenship_group">Citizenship Category</label>
+    <select id="kit_citizenship_group" name="citizenship_group">
+      <option value="">-- Select --</option>
+      <option value="Non-EU">Non-EU / Non-EEA Applicant</option>
+      <option value="EU">EU / EEA Citizen</option>
+    </select>
+
+    <label for="kit_target_term">Target Intake Semester</label>
+    <select id="kit_target_term" name="target_term">
+      <option value="WS2027">WS2027</option>
+      <option value="SS2027">SS2027</option>
+    </select>
+
+    <button id="goto-step2-btn" type="button" onclick="window.location.href='/step2_academics_uploads.html'">
+      Save and Continue
+    </button>
+  </form>
+</body>
+</html>

@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <title>HISinOne — Dokumentenupload</title>
+</head>
+<body>
+  <div data-authenticated="true">Bewerberkonto aktiv</div>
+  <h1>Nachweise &amp; PDF-Dokumente hochladen</h1>
+
+  <form id="uploadForm" onsubmit="return false;">
+    <label for="uploadForm:passport">Reisepass (Passport PDF)</label>
+    <input id="uploadForm:passport" type="file" accept=".pdf" data-req-key="passport" />
+
+    <label for="uploadForm:motivation_letter">Motivationsschreiben (Freiburg PDF)</label>
+    <input id="uploadForm:motivation_letter" type="file" accept=".pdf" data-req-key="motivation_letter" />
+
+    <label for="his-multi-pdf-upload">Weitere Bewerbungsunterlagen (Mehrfach-PDF-Upload)</label>
+    <input id="his-multi-pdf-upload" type="file" accept=".pdf" multiple />
+
+    <button type="button" data-action="confirm-upload" onclick="document.getElementById('up-ok').textContent='Uploaded'">
+      Hochladen bestätigen
+    </button>
+    <span id="up-ok"></span>
+
+    <button type="button" data-action="next-to-summary" onclick="window.location.href='/summary_review.html'">
+      Weiter zur Zusammenfassung
+    </button>
+  </form>
+</body>
+</html>

@@ -9,6 +9,10 @@ data/sessions.db
 data/sessions.db-wal
 data/sessions.db-shm
 data/traces.jsonl
+data/documents/
+data/vault/
+data/automation_snapshots/
+data/browser_profiles/
 evaluation/results/
 frontend/node_modules/
 frontend/dist/

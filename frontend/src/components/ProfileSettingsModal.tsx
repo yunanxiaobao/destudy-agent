@@ -4,6 +4,7 @@ import type { BYOKConfig, ProviderPreset, UserProfile } from "../lib/types";
 
 interface Props {
   open: boolean;
+  initialTab?: "api" | "profile";
   onClose: () => void;
   presets: ProviderPreset[];
   serverHasDefaultKey: boolean;
@@ -15,6 +16,7 @@ interface Props {
 
 export function ProfileSettingsModal({
   open,
+  initialTab,
   onClose,
   presets,
   serverHasDefaultKey,
@@ -33,8 +35,11 @@ export function ProfileSettingsModal({
     if (open) {
       setDraftCfg(config);
       setDraftProf(profile);
+      if (initialTab) {
+        setTab(initialTab);
+      }
     }
-  }, [open, config, profile]);
+  }, [open, initialTab, config, profile]);
 
   if (!open) return null;
 
@@ -225,6 +230,32 @@ export function ProfileSettingsModal({
                 你的申请背景保存在本地浏览器中，对话时 AI 顾问会自动结合该背景为你评估匹配度，并在聊天中自动补充更新。
               </p>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="font-medium text-slate-700">
+                    护照拼音名 (Given Name / Vorname)
+                  </label>
+                  <input
+                    value={String(draftProf.given_name || "")}
+                    onChange={(e) =>
+                      setDraftProf({ ...draftProf, given_name: e.target.value })
+                    }
+                    placeholder="如：Xiaoming（HISinOne 首次自助注册必填）"
+                    className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="font-medium text-slate-700">
+                    护照拼音姓 (Family Name / Nachname)
+                  </label>
+                  <input
+                    value={String(draftProf.family_name || "")}
+                    onChange={(e) =>
+                      setDraftProf({ ...draftProf, family_name: e.target.value })
+                    }
+                    placeholder="如：Zhang（与护照一致，高校注册后通常锁定）"
+                    className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                  />
+                </div>
                 <div>
                   <label className="font-medium text-slate-700">本科院校 / 专业</label>
                   <input
